@@ -1,11 +1,20 @@
 ---
 title: Recovering old posts
-description: How threads from the original Hexus.net forums are recovered from the Wayback Machine.
+description: How threads from the original Hexus.net forums are recovered from public copies.
 ---
 
-The original forums at `forums.hexus.net` are gone, but the Internet Archive's Wayback Machine saved
-many thread pages. Until about the end of 2006 the forum was public, so those copies contain the
-posts. Later copies are mostly the log-in page, because the forum then required members to sign in.
+The Hexus forums closed to new posts around 1 March 2025. Hexus left a frozen static copy of three
+boards (the closure notice, HEXUS News and HEXUS Reviews) online at `forums.hexus.net`, with every
+author shown as "deleted". Everything else survives only in public archives, so posts are gathered
+from three sources:
+
+| Source | Pages | Command |
+| --- | --- | --- |
+| Internet Archive's Wayback Machine | vBulletin 3 thread pages (2004 to 2007), "lite" archive pages (whole threads on one page), and vBulletin 4 pages under each board's folder | `archive:list`, `archive:fetch` |
+| [Common Crawl](https://commoncrawl.org/) | vBulletin 4 thread pages and printable pages (16 posts each), 2008 onwards | `node dist/archive/cli-cc.js` |
+| The static copy on `forums.hexus.net` | News and Reviews threads, complete | `node dist/archive/cli-static.js` |
+
+Every request sends the User-Agent `HexusArchiveBot/1.0 (+https://hexusarchive.milesburton.com/about)`.
 
 Recovered posts go into read-only archive boards named after the original boards, under the
 original usernames. They are not linked to member accounts on this site.
@@ -16,7 +25,7 @@ All three can be stopped and started again; each picks up where it left off.
 
 | Step | Command | What it does | Output (in `data/archive/`) |
 | --- | --- | --- | --- |
-| List | `npm run archive:list` | Reads the Wayback index (CDX) for every saved `showthread.php` page, one index page every 10 seconds, then keeps one copy of each thread page: the largest copy from before 2007, or failing that the largest later copy. | `cdx/*.txt` (raw index pages), `snapshots.jsonl` |
+| List | `npm run archive:list` | Reads the Wayback index (CDX) for `showthread.php`, the lite archive and every board folder learnt from Common Crawl, one index page every 10 seconds (`ARCHIVE_DELAY_MS`), then keeps one copy of each thread page: the largest copy from before 2007, or failing that the largest later copy. | `cdx/*.txt` (raw index pages), `snapshots.jsonl` |
 | Fetch | `npm run archive:fetch` | Downloads each chosen copy, public-era copies first, with two downloads at once and request starts at least 4.5 seconds apart (about 13 a minute). Uses curl, because archive.org refuses Node's built-in client. A rate limit (429) pauses every download for 1, 2, 4… up to 15 minutes; outages (5xx, timeouts) retry from 15 seconds. | `raw/*.html.gz` (untouched pages, a permanent backup), `fetched.jsonl` |
 | Import | `npm run archive:import` | Parses every downloaded page and adds new posts to the database. | rows in `forums`, `threads`, `posts` |
 
@@ -24,29 +33,53 @@ Set `ARCHIVE_INTERVAL_MS` to change the gap between requests, `ARCHIVE_WORKERS` 
 parallel downloads, and `ARCHIVE_DIR` to keep the files elsewhere. Stay under about 15 requests a
 minute: the Internet Archive is a charity, and it blocks addresses that ask for more.
 
+## Common Crawl
+
+Common Crawl's index server (`index.commoncrawl.org`) often times out, so `cli-cc` reads the
+published index files on `data.commoncrawl.org` instead. Each crawl's `cluster.idx` is sorted, so a
+binary search with small byte-range requests finds the index blocks for `net,hexus,forums)/`, and only
+those blocks are read: about 25 requests per crawl. Each chosen page is then read as one byte range
+of its WARC file, 0.5 seconds apart. Crawls run newest first; a crawl that fails is retried on the
+next run. Output goes to `data/archive/cc/` (`records.jsonl`, `listed.json`, `raw/`, `fetched.jsonl`).
+
+## The static copy
+
+Only the first listing page of each board survived in the static copy (later ones show a log-in
+form), but its thread pages are all there. `cli-static` therefore takes thread URLs from the first
+listing pages and from every News and Reviews URL in the Common Crawl and Wayback indexes, fetches
+each thread's first page, and then its other pages. One request every 2 seconds
+(`ARCHIVE_STATIC_INTERVAL_MS`). Output goes to `data/archive/static/`. Pages on these boards are
+left out of the Wayback and Common Crawl downloads.
+
 ## Running it on the server
 
-The recovery runs as a one-off systemd service on the server, so it survives log-outs. It lists,
-then fetches, and imports every 30 minutes while fetching so posts appear on the site as they
+Each source runs as its own looping one-off systemd service, so it survives log-outs (but not a
+reboot: start them again afterwards; every step resumes). The import runs every 30 minutes so posts
+appear on the site as they
 arrive:
 
 ```bash
 # APP is the app folder on the server and APP_USER the account that owns it
-ssh "$HOST" "sudo systemd-run --unit=hexus-archive-recover --uid=$APP_USER --gid=$APP_USER \
-  --working-directory=$APP \
-  --setenv=ARCHIVE_DIR=$APP/data/archive \
-  --setenv=DB_PATH=$APP/data/forum.db -p Nice=10 \
-  /bin/bash -c 'set -e; node dist/archive/cli-list.js; node dist/archive/cli-fetch.js & F=\$!; \
-  while kill -0 \$F 2>/dev/null; do sleep 1800; node dist/archive/cli-import.js || true; done; \
-  wait \$F; node dist/archive/cli-import.js'"
+run() { # run <unit> <command>, looping
+  ssh "$HOST" "sudo systemd-run --unit=hexus-archive-$1 --uid=$APP_USER --gid=$APP_USER \
+    --working-directory=$APP --setenv=ARCHIVE_DIR=$APP/data/archive \
+    --setenv=DB_PATH=$APP/data/forum.db -p Nice=10 /bin/bash -c '$2'"
+}
+run list    'while :; do ARCHIVE_DELAY_MS=20000 node dist/archive/cli-list.js; sleep 21600; done'
+run recover 'while :; do node dist/archive/cli-fetch.js; sleep 600; done'
+run cc      'while :; do node dist/archive/cli-cc.js; sleep 3600; done'
+run static  'while :; do node dist/archive/cli-static.js; sleep 3600; done'
+run import  'while :; do node dist/archive/cli-import.js; sleep 1800; done'
 
-ssh "$HOST" journalctl -u hexus-archive-recover -f                 # progress
-ssh "$HOST" sudo systemctl stop hexus-archive-recover         # stop; start again later
+ssh "$HOST" journalctl -u hexus-archive-import -f        # progress
+ssh "$HOST" sudo systemctl stop hexus-archive-recover   # stop one; start again later
 ```
 
 ## How pages are read
 
-The parser (`src/archive/parse.ts`) understands the vBulletin 3 pages Hexus used in 2004–2006:
+Three parsers cover the forum's page styles: `src/archive/parse.ts` (vBulletin 3 thread pages,
+2004 to 2007), `src/archive/lite.ts` (the lite archive) and `src/archive/vb4.ts` (vBulletin 4 thread
+and printable pages from 2008). For vBulletin 3 pages:
 
 - Each post starts at an `<a name="post123">` anchor; `123` becomes the post's `legacy_id`, so
   importing the same page twice adds nothing, and posts a moderator deleted stay deleted.
@@ -65,7 +98,10 @@ Copies that turn out to be the log-in page, or that have no posts, are counted a
 
 ## Known gaps
 
-- Only pages the Wayback Machine saved can be recovered, so many threads are missing pages and some
-  boards are missing entirely.
-- The forum's "lite" archive (`archive/index.php`) is not read yet: no saved example has been checked.
+- Only pages an archive saved can be recovered, so many threads are missing pages and some boards
+  are missing entirely.
+- Printable and lite pages have no post numbers. The same post from different sources is matched by
+  its number, by the same named author in the same minute of the thread, or by a fingerprint of the
+  thread, time and end of the post; a post edited between copies can still appear twice.
+- Authors in Hexus's static copy are "deleted"; that choice is kept.
 - Attachments and images hosted on Hexus are not recovered; posts show `[image]` instead.
