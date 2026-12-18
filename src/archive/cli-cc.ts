@@ -13,6 +13,7 @@ import {
   warcBody,
 } from './commoncrawl.ts';
 import { createPacer, curlGet, type Fetched, politeGet } from './http.ts';
+import { isStaticBoardUrl } from './static-site.ts';
 import { appendJsonl, archiveDir, readJsonl } from './store.ts';
 
 /**
@@ -87,7 +88,8 @@ for (const crawl of crawls) {
 type Saved = { readonly key: string; readonly file: string | null; readonly status: number };
 const done = new Set(readJsonl<Saved>(manifest).map((e) => e.key));
 const best = bestCcRecords(readJsonl<CcRecord>(recordsFile));
-const pending = [...best].filter(([key]) => !done.has(key));
+// The static copy serves the news and reviews boards whole; their URLs only seed it.
+const pending = [...best].filter(([key, r]) => !done.has(key) && !isStaticBoardUrl(r.url));
 log(`${best.size} distinct thread pages, ${pending.length} to read`);
 
 let n = 0;
