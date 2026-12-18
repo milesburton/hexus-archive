@@ -29,3 +29,33 @@ export const threadPageUrl = (firstPage: string, page: number): string =>
 /** A short file name for a stored page. */
 export const staticFileName = (url: string): string =>
   `${url.replace(/^https?:\/\/[^/]+\//, '').replace(/[^a-z0-9-]+/gi, '_')}.html.gz`;
+
+/** Boards the static copy holds, by their vBSEO folder. */
+export const STATIC_SLUGS = ['hexus-forums-closed', 'hexus-news', 'hexus-reviews'] as const;
+
+export const isStaticBoardUrl = (url: string): boolean =>
+  STATIC_SLUGS.some((slug) => new RegExp(`forums\\.hexus\\.net(?::80)?/${slug}/\\d+-`).test(url));
+
+/**
+ * One URL per thread to start from, out of every variant seen in the indexes: printable and
+ * single-post links are turned back into plain thread URLs and the shortest is kept.
+ */
+export const threadCandidates = (urls: Iterable<string>): ReadonlyMap<number, string> => {
+  const best = new Map<number, string>();
+  for (const raw of urls) {
+    const m = raw
+      .replace(/^https?:\/\/forums\.hexus\.net(?::80)?\//, `${STATIC_ROOT}/`)
+      .split(/[?#]/)[0]
+      ?.match(/^(https:\/\/forums\.hexus\.net\/[a-z0-9-]+\/(\d+)-[^/]*?)(?:-post\d+|-print)?\.html$/i);
+    if (!m?.[1] || !m[2]) continue;
+    const url = `${m[1].toLowerCase()}.html`;
+    const id = Number(m[2]);
+    const current = best.get(id);
+    if (current === undefined || url.length < current.length) best.set(id, url);
+  }
+  return best;
+};
+
+/** Given a thread page URL and the page number it turned out to be, the URL of page 1. */
+export const firstPageUrl = (url: string, page: number): string =>
+  page > 1 ? url.replace(new RegExp(`-${page}\\.html$`), '.html') : url;

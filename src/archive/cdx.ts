@@ -7,8 +7,24 @@ export type Snapshot = {
 
 export const CDX_ENDPOINT = 'https://web.archive.org/cdx/search/cdx';
 
-/** URL prefixes on the old forum that hold thread pages the parser understands. */
-export const THREAD_PREFIXES = ['forums.hexus.net/showthread.php'] as const;
+/** URL prefixes on the old forum that hold thread pages the parsers understand. */
+export const THREAD_PREFIXES = [
+  'forums.hexus.net/showthread.php',
+  'forums.hexus.net/archive/index.php/t-',
+] as const;
+
+/** From 2008 thread pages live under each board's folder, so each board is its own prefix. */
+export const boardPrefix = (slug: string): string => `forums.hexus.net/${slug}/`;
+
+/** Board folders seen in thread URLs, e.g. from Common Crawl's index. */
+export const boardSlugs = (urls: Iterable<string>): readonly string[] =>
+  [
+    ...new Set(
+      [...urls]
+        .map((u) => u.match(/forums\.hexus\.net(?::80)?\/([a-z0-9-]+)\/\d+-/i)?.[1]?.toLowerCase())
+        .filter((s): s is string => s !== undefined),
+    ),
+  ].sort();
 
 export const cdxPageCountUrl = (prefix: string): string =>
   `${CDX_ENDPOINT}?url=${encodeURIComponent(prefix)}&matchType=prefix&showNumPages=true`;

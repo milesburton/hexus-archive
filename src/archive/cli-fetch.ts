@@ -3,6 +3,7 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { fileNameFor, PUBLIC_UNTIL, rawUrl } from './cdx.ts';
 import { createPacer, politeGet } from './http.ts';
+import { isStaticBoardUrl } from './static-site.ts';
 import {
   appendJsonl,
   archiveDir,
@@ -27,7 +28,8 @@ const done = new Set(
     .map((e) => e.key),
 );
 const pending = readJsonl<Keyed>(p.snapshots)
-  .filter((s) => !done.has(s.key))
+  // The static copy on forums.hexus.net serves these boards whole, so the archive is spared them.
+  .filter((s) => !done.has(s.key) && !isStaticBoardUrl(s.original))
   .toSorted(
     (a, b) => Number(b.timestamp < PUBLIC_UNTIL) - Number(a.timestamp < PUBLIC_UNTIL) || b.length - a.length,
   );

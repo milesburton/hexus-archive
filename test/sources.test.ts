@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { pageKey, vb4PageKey } from '../src/archive/cdx.ts';
+import { boardPrefix, boardSlugs, pageKey, vb4PageKey } from '../src/archive/cdx.ts';
 import {
   bestCcRecords,
   type CcRecord,
@@ -17,8 +17,11 @@ import type { ParsedThread } from '../src/archive/parse.ts';
 import { parseSavedPage, STATIC_TIMESTAMP, savedPages } from '../src/archive/sources.ts';
 import {
   boardListingUrl,
+  firstPageUrl,
+  isStaticBoardUrl,
   listingPageCount,
   staticFileName,
+  threadCandidates,
   threadPageUrl,
   threadUrlsInListing,
 } from '../src/archive/static-site.ts';
@@ -283,5 +286,38 @@ describe('saved pages', () => {
     expect(parseSavedPage(fixture('vb3-thread.html'), { url: 'x', timestamp: '20050101000000' }).kind).toBe(
       'thread',
     );
+  });
+});
+
+describe('finding threads in the indexes', () => {
+  it('learns board folders from thread URLs', () => {
+    expect(
+      boardSlugs([
+        THREAD_URL,
+        'http://forums.hexus.net:80/Automotive/5-x.html',
+        'https://forums.hexus.net/members/x.html',
+      ]),
+    ).toEqual(['automotive', 'graphics-cards']);
+    expect(boardPrefix('automotive')).toBe('forums.hexus.net/automotive/');
+  });
+
+  it('turns every URL variant into one starting URL per thread on the static boards', () => {
+    const urls = [
+      'http://forums.hexus.net:80/hexus-news/5-big-news-print.html',
+      'https://forums.hexus.net/hexus-news/5-big-news-post77.html',
+      'https://forums.hexus.net/hexus-news/5-big-news.html?s=abc',
+      'https://forums.hexus.net/hexus-news/6-other-news-3.html',
+      'https://forums.hexus.net/members/x.html',
+    ];
+    expect([...threadCandidates(urls)]).toEqual([
+      [5, 'https://forums.hexus.net/hexus-news/5-big-news.html'],
+      [6, 'https://forums.hexus.net/hexus-news/6-other-news-3.html'],
+    ]);
+    expect(firstPageUrl('https://x/hexus-news/6-other-news-3.html', 3)).toBe(
+      'https://x/hexus-news/6-other-news.html',
+    );
+    expect(firstPageUrl('https://x/hexus-news/6-a.html', 1)).toBe('https://x/hexus-news/6-a.html');
+    expect(isStaticBoardUrl('http://forums.hexus.net:80/hexus-reviews/9-x.html')).toBe(true);
+    expect(isStaticBoardUrl(THREAD_URL)).toBe(false);
   });
 });
