@@ -53,26 +53,47 @@ left out of the Wayback and Common Crawl downloads.
 
 ## Running it on the server
 
-Each source runs as its own looping one-off systemd service, so it survives log-outs (but not a
-reboot: start them again afterwards; every step resumes). The import runs every 30 minutes so posts
-appear on the site as they
-arrive:
+Each source runs as its own systemd service. When a run ends, systemd starts it again after a
+pause (`RestartSec`), and the services are enabled so they start at boot. Every step resumes where it
+stopped. One unit per source, all alike apart from the script and the pause:
+
+| Unit | Script | Pause between runs |
+|---|---|---|
+| `hexus-archive-list` | `cli-list.js` (with `ARCHIVE_DELAY_MS=20000`) | 6 hours |
+| `hexus-archive-recover` | `cli-fetch.js` | 10 minutes |
+| `hexus-archive-cc` | `cli-cc.js` | 1 hour |
+| `hexus-archive-static` | `cli-static.js` | 1 hour |
+| `hexus-archive-import` | `cli-import.js` | 30 minutes, so posts appear as they arrive |
+
+```ini
+# /etc/systemd/system/hexus-archive-import.service (APP and APP_USER as on your server)
+[Unit]
+Description=Hexus Archive recovery: import
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=APP_USER
+Group=APP_USER
+WorkingDirectory=APP
+Environment=ARCHIVE_DIR=APP/data/archive
+Environment=DB_PATH=APP/data/forum.db
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node dist/archive/cli-import.js
+Restart=always
+RestartSec=1800
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
+```
 
 ```bash
-# APP is the app folder on the server and APP_USER the account that owns it
-run() { # run <unit> <command>, looping
-  ssh "$HOST" "sudo systemd-run --unit=hexus-archive-$1 --uid=$APP_USER --gid=$APP_USER \
-    --working-directory=$APP --setenv=ARCHIVE_DIR=$APP/data/archive \
-    --setenv=DB_PATH=$APP/data/forum.db -p Nice=10 /bin/bash -c '$2'"
-}
-run list    'while :; do ARCHIVE_DELAY_MS=20000 node dist/archive/cli-list.js; sleep 21600; done'
-run recover 'while :; do node dist/archive/cli-fetch.js; sleep 600; done'
-run cc      'while :; do node dist/archive/cli-cc.js; sleep 3600; done'
-run static  'while :; do node dist/archive/cli-static.js; sleep 3600; done'
-run import  'while :; do node dist/archive/cli-import.js; sleep 1800; done'
-
-ssh "$HOST" journalctl -u hexus-archive-import -f        # progress
-ssh "$HOST" sudo systemctl stop hexus-archive-recover   # stop one; start again later
+sudo systemctl daemon-reload
+sudo systemctl enable --now hexus-archive-{list,recover,cc,static,import}
+journalctl -u hexus-archive-import -f          # progress
+sudo systemctl disable --now hexus-archive-cc  # stop one for good
 ```
 
 ## How pages are read
