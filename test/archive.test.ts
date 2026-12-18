@@ -260,6 +260,17 @@ describe('importing', () => {
     expect(listForumSummaries(db).find((f) => f.legacy_id === 0)?.name).toBe('Unsorted threads');
   });
 
+  it('imports a page whose posts are all empty without losing the thread starter', () => {
+    const db = openDb(':memory:');
+    const blank = { ...page, posts: page.posts.map((p) => ({ ...p, body: '' })) };
+    const { threadId, added } = importPage(db, blank, 'http://source', 1234);
+    expect(added).toBe(0);
+    expect(findThread(db, threadId)).toMatchObject({ reply_count: 0, created_at: page.posts[0]?.postedAt });
+    expect(findThread(db, threadId)?.author).toBeTruthy();
+    importPage(db, page, 'http://source', 1234);
+    expect(findThread(db, threadId)).toMatchObject({ author: 'Test Author', reply_count: 1 });
+  });
+
   it('converts Wayback timestamps', () => {
     expect(snapshotTime('20050827122943')).toBe(Date.UTC(2005, 7, 27, 12, 29, 43) / 1000);
   });

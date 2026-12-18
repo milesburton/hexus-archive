@@ -58,10 +58,11 @@ const ensureThread = (db: Db, page: ParsedThread, sourceUrl: string, fallbackTim
 const refreshThread = (db: Db, threadId: number): void => {
   db.prepare(
     `UPDATE threads SET
-       created_at   = (SELECT MIN(created_at) FROM posts WHERE thread_id = :id),
-       last_post_at = (SELECT MAX(created_at) FROM posts WHERE thread_id = :id),
+       created_at   = COALESCE((SELECT MIN(created_at) FROM posts WHERE thread_id = :id), created_at),
+       last_post_at = COALESCE((SELECT MAX(created_at) FROM posts WHERE thread_id = :id), last_post_at),
        reply_count  = MAX((SELECT COUNT(*) FROM posts WHERE thread_id = :id AND deleted_at IS NULL) - 1, 0),
-       author       = (SELECT author FROM posts WHERE thread_id = :id ORDER BY created_at, legacy_id LIMIT 1)
+       author       = COALESCE(
+         (SELECT author FROM posts WHERE thread_id = :id ORDER BY created_at, legacy_id LIMIT 1), author)
      WHERE id = :id`,
   ).run({ id: threadId });
 };

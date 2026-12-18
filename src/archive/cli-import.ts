@@ -18,18 +18,25 @@ const entries = readJsonl<ManifestEntry>(p.manifest).filter(
 const skipped = new Map<string, number>();
 let pages = 0;
 let posts = 0;
+let failed = 0;
 for (const entry of entries) {
-  const html = decodePage(gunzipSync(readFileSync(path.join(p.raw, entry.file))));
-  const parsed = parseThreadPage(html, entry.timestamp);
-  if (parsed.kind === 'skip') {
-    skipped.set(parsed.reason, (skipped.get(parsed.reason) ?? 0) + 1);
-    continue;
+  try {
+    const html = decodePage(gunzipSync(readFileSync(path.join(p.raw, entry.file))));
+    const parsed = parseThreadPage(html, entry.timestamp);
+    if (parsed.kind === 'skip') {
+      skipped.set(parsed.reason, (skipped.get(parsed.reason) ?? 0) + 1);
+      continue;
+    }
+    posts += importPage(db, parsed, rawUrl(entry), snapshotTime(entry.timestamp)).added;
+    pages += 1;
+  } catch (err) {
+    // One bad page must not stop the rest; it is retried on the next run.
+    failed += 1;
+    console.error(`Could not import ${entry.file}: ${err instanceof Error ? err.message : String(err)}`);
   }
-  posts += importPage(db, parsed, rawUrl(entry), snapshotTime(entry.timestamp)).added;
-  pages += 1;
 }
-const stats = { pages, posts, skipped: Object.fromEntries(skipped) };
+const stats = { pages, posts, failed, skipped: Object.fromEntries(skipped) };
 
 console.log(
-  `Imported ${stats.pages} thread pages, ${stats.posts} new posts. Skipped: ${JSON.stringify(stats.skipped)}`,
+  `Imported ${stats.pages} thread pages, ${stats.posts} new posts, ${stats.failed} failed. Skipped: ${JSON.stringify(stats.skipped)}`,
 );
