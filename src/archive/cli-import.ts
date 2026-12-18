@@ -1,42 +1,54 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { loadConfig } from '../config.ts';
 import { openDb } from '../db.ts';
-import { rawUrl } from './cdx.ts';
-import { importPage, snapshotTime } from './importer.ts';
-import { decodePage, parseThreadPage } from './parse.ts';
-import { archiveDir, type ManifestEntry, paths, readJsonl } from './store.ts';
+import { backfillFingerprints, importPage, snapshotTime } from './importer.ts';
+import { decodePage } from './parse.ts';
+import { parseSavedPage, savedPages } from './sources.ts';
+import { appendJsonl, archiveDir, readJsonl } from './store.ts';
 
-const p = paths(archiveDir());
+/**
+ * Imports every saved page from every source that has not been imported yet. Pages that parse to
+ * nothing useful are remembered too, so each run only reads new files.
+ */
+
+const root = archiveDir();
+const ledgerFile = path.join(root, 'imported.jsonl');
 const db = openDb(loadConfig().dbPath);
 
-const entries = readJsonl<ManifestEntry>(p.manifest).filter(
-  (e): e is ManifestEntry & { file: string } => e.status === 200 && e.file !== null,
-);
+const backfilled = backfillFingerprints(db);
+if (backfilled > 0) console.log(`Fingerprinted ${backfilled} earlier posts`);
+
+const done = new Set(readJsonl<{ id: string }>(ledgerFile).map((e) => e.id));
+const pending = savedPages(root).filter((p) => !done.has(p.id));
 
 const skipped = new Map<string, number>();
+const bySource = new Map<string, number>();
 let pages = 0;
 let posts = 0;
 let failed = 0;
-for (const entry of entries) {
+for (const page of pending) {
   try {
-    const html = decodePage(gunzipSync(readFileSync(path.join(p.raw, entry.file))));
-    const parsed = parseThreadPage(html, entry.timestamp);
+    if (!existsSync(page.file)) continue;
+    const parsed = parseSavedPage(decodePage(gunzipSync(readFileSync(page.file))), page);
     if (parsed.kind === 'skip') {
       skipped.set(parsed.reason, (skipped.get(parsed.reason) ?? 0) + 1);
-      continue;
+    } else {
+      const added = importPage(db, parsed, page.sourceUrl, snapshotTime(page.timestamp)).added;
+      posts += added;
+      bySource.set(page.source, (bySource.get(page.source) ?? 0) + added);
+      pages += 1;
     }
-    posts += importPage(db, parsed, rawUrl(entry), snapshotTime(entry.timestamp)).added;
-    pages += 1;
+    await appendJsonl(ledgerFile, { id: page.id });
   } catch (err) {
     // One bad page must not stop the rest; it is retried on the next run.
     failed += 1;
-    console.error(`Could not import ${entry.file}: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`Could not import ${page.id}: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
-const stats = { pages, posts, failed, skipped: Object.fromEntries(skipped) };
 
 console.log(
-  `Imported ${stats.pages} thread pages, ${stats.posts} new posts, ${stats.failed} failed. Skipped: ${JSON.stringify(stats.skipped)}`,
+  `Imported ${pages} thread pages, ${posts} new posts ${JSON.stringify(Object.fromEntries(bySource))}, ` +
+    `${failed} failed. Skipped: ${JSON.stringify(Object.fromEntries(skipped))}`,
 );

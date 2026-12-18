@@ -10,12 +10,41 @@ export type Fetched = { readonly status: number; readonly body: Buffer };
  * archive.org answers Node's built-in fetch with 429 but serves curl normally, so downloads go
  * through curl. Bodies are written to a temporary file to keep binary data intact.
  */
-export const curlGet = (url: string, timeoutSeconds = 90): Promise<Fetched> => {
+/** Identifies us honestly to every site we read. */
+export const USER_AGENT = 'HexusArchiveBot/1.0 (+https://hexusarchive.milesburton.com/about)';
+
+export type CurlOptions = {
+  readonly timeoutSeconds?: number;
+  /** An inclusive byte range, for reading one record out of a Common Crawl WARC file. */
+  readonly range?: { readonly offset: number; readonly length: number };
+};
+
+export const curlArgs = (url: string, out: string, options: CurlOptions = {}): readonly string[] => {
+  const { timeoutSeconds = 90, range } = options;
+  return [
+    '-sS',
+    '-L',
+    '--max-time',
+    String(timeoutSeconds),
+    '-A',
+    USER_AGENT,
+    ...(range ? ['-r', `${range.offset}-${range.offset + range.length - 1}`] : []),
+    '-o',
+    out,
+    '-w',
+    '%{http_code}',
+    '--',
+    url,
+  ];
+};
+
+export const curlGet = (url: string, options: CurlOptions = {}): Promise<Fetched> => {
   const out = path.join(tmpdir(), `hexus-${randomToken(8)}.bin`);
+  const timeoutSeconds = options.timeoutSeconds ?? 90;
   return new Promise<Fetched>((resolve) => {
     execFile(
       'curl',
-      ['-sS', '-L', '--max-time', String(timeoutSeconds), '-o', out, '-w', '%{http_code}', '--', url],
+      [...curlArgs(url, out, options)],
       { timeout: (timeoutSeconds + 10) * 1000 },
       async (_err, stdout) => {
         const status = Number.parseInt(String(stdout).trim(), 10) || 0;

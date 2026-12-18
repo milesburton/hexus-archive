@@ -129,6 +129,12 @@ const MIGRATIONS: readonly string[] = [
     attempts   INTEGER NOT NULL DEFAULT 0
   );
   `,
+  `
+  ALTER TABLE forums ADD COLUMN legacy_slug TEXT;
+  CREATE UNIQUE INDEX idx_forums_legacy_slug ON forums(legacy_slug) WHERE legacy_slug IS NOT NULL;
+  ALTER TABLE posts ADD COLUMN fingerprint TEXT;
+  CREATE UNIQUE INDEX idx_posts_fingerprint ON posts(fingerprint) WHERE fingerprint IS NOT NULL;
+  `,
 ];
 
 export const migrate = (db: Db): number => {

@@ -2,7 +2,8 @@ import * as cheerio from 'cheerio';
 import type { AnyNode, Element } from 'domhandler';
 
 export type ParsedPost = {
-  readonly legacyId: number;
+  /** The original post number, or null where the page does not show it (printable and lite pages). */
+  readonly legacyId: number | null;
   readonly author: string;
   readonly authorLegacyId: number | null;
   readonly postedAt: number | null;
@@ -10,7 +11,9 @@ export type ParsedPost = {
 };
 
 export type ParsedForum = {
-  readonly legacyId: number;
+  /** Board number where the page shows it; vBSEO pages only show a slug. */
+  readonly legacyId: number | null;
+  readonly slug?: string;
   readonly name: string;
   readonly category: string | null;
 };
@@ -26,7 +29,8 @@ export type ParsedThread = {
 };
 
 export type ParseResult =
-  ParsedThread | { readonly kind: 'skip'; readonly reason: 'login' | 'no-posts' | 'no-thread-id' };
+  | ParsedThread
+  | { readonly kind: 'skip'; readonly reason: 'login' | 'no-posts' | 'no-thread-id' | 'not-a-thread' };
 
 // Dates
 
@@ -136,6 +140,7 @@ const nodeText = ($: cheerio.CheerioAPI, node: AnyNode): string => {
       ? `${text} (${href})`
       : text;
   }
+  if (name === 'div' && el.hasClass('bbcode_container')) return vb4Box($, el);
   const label = el.children('div.smallfont').first().text().trim();
   if (
     name === 'div' &&
@@ -168,6 +173,35 @@ const nodeText = ($: cheerio.CheerioAPI, node: AnyNode): string => {
   return BLOCKS.has(name) ? `\n${text}\n` : text;
 };
 
+/** vBulletin 4 quote and code boxes, on normal and printable pages. */
+const vb4Box = ($: cheerio.CheerioAPI, el: cheerio.Cheerio<Element>): string => {
+  const code = el.find('pre').first();
+  if (code.length) {
+    const label = el.find('.bbcode_description').first().text().trim() || 'Code:';
+    const lines = code
+      .text()
+      .replace(/\r/g, '')
+      .replace(/^\n+|\s+$/g, '');
+    return `\n\n${label}\n${lines
+      .split('\n')
+      .map((line) => `${KEEP}${line}`)
+      .join('\n')}\n\n`;
+  }
+  const by = el.find('.bbcode_postedby strong, strong').first().text().trim();
+  const hasBy = /Originally Posted by/i.test(el.text()) && by.length > 0;
+  const message = el.find('.message').first();
+  const content = message.length ? message : el.find('.quote_container').first();
+  const target = content.length ? content : el;
+  const body = toText(
+    $,
+    target
+      .contents()
+      .toArray()
+      .filter((n) => !(isTag(n) && $(n).is('.bbcode_quote_container, .bbcode_description'))),
+  );
+  return `\n\n${quoteLines(hasBy ? `${by} wrote:\n${body}` : body)}\n\n`;
+};
+
 const toText = ($: cheerio.CheerioAPI, nodes: readonly AnyNode[]): string =>
   nodes
     .map((n) => nodeText($, n))
@@ -185,7 +219,7 @@ export const messageToText = (fragment: string): string => {
 
 // Pages
 
-const decodeEntities = (text: string): string => cheerio.load(`<p>${text}</p>`)('p').text();
+export const decodeEntities = (text: string): string => cheerio.load(`<p>${text}</p>`)('p').text();
 
 const SITE_PREFIX = /^\s*HEXUS\.community\s*-\s*/i;
 

@@ -44,6 +44,8 @@ const params = (original: string): URLSearchParams => {
 export const pageKey = (original: string): string | null => {
   const lite = original.match(/archive\/index\.php\/t-(\d+)(?:-p-(\d+))?\.html/);
   if (lite) return `lite:${lite[1]}:${lite[2] ?? '1'}`;
+  const seo = vb4PageKey(original);
+  if (seo) return seo;
   if (!/showthread\.php/.test(original)) return null;
   const q = params(original);
   const thread = q.get('t') ?? q.get('threadid');
@@ -54,6 +56,20 @@ export const pageKey = (original: string): string | null => {
   }
   const post = q.get('p') ?? q.get('postid');
   return post && /^\d+$/.test(post) ? `p:${post}` : null;
+};
+
+/**
+ * vBSEO thread pages from 2008 on: /<board>/<thread>-<title>[-<page>][-print].html. The key keeps the
+ * rest of the file name, so every page and the printable pages stay distinct. Single-post links
+ * (-post123.html) are left out: they show a page already covered.
+ */
+export const vb4PageKey = (original: string): string | null => {
+  const m = original
+    .replace(/^https?:\/\//, '')
+    .replace(/:80\//, '/')
+    .match(/^forums\.hexus\.net\/[a-z0-9-]+\/(\d+)-([^/?#]*)\.html$/i);
+  if (!m?.[1] || /-post\d+(?:-\d+)?$/i.test(m[2] ?? '')) return null;
+  return `v4:${m[1]}:${(m[2] ?? '').toLowerCase()}`;
 };
 
 /** Before 2007 the forum was public; later copies are mostly the log-in page. */

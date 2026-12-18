@@ -1,0 +1,287 @@
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import { pageKey, vb4PageKey } from '../src/archive/cdx.ts';
+import {
+  bestCcRecords,
+  type CcRecord,
+  ccPageUrl,
+  parseCcIndex,
+  warcBody,
+} from '../src/archive/commoncrawl.ts';
+import { curlArgs, USER_AGENT } from '../src/archive/http.ts';
+import { backfillFingerprints, importPage, nameFromSlug, postFingerprint } from '../src/archive/importer.ts';
+import type { ParsedThread } from '../src/archive/parse.ts';
+import { parseSavedPage, STATIC_TIMESTAMP, savedPages } from '../src/archive/sources.ts';
+import {
+  boardListingUrl,
+  listingPageCount,
+  staticFileName,
+  threadPageUrl,
+  threadUrlsInListing,
+} from '../src/archive/static-site.ts';
+import { boardSlugFromUrl, isVb4Page, parseVb4Page, threadIdFromUrl } from '../src/archive/vb4.ts';
+import { openDb } from '../src/db.ts';
+import { findThread, listForumSummaries, listPosts } from '../src/repo.ts';
+
+const fixture = (name: string): string =>
+  readFileSync(path.join(import.meta.dirname, 'fixtures', name), 'utf8');
+
+const THREAD_URL = 'https://forums.hexus.net/graphics-cards/200001-best-budget-graphics-card-2.html';
+const PRINT_URL = 'https://forums.hexus.net/graphics-cards/200001-best-budget-graphics-card-print.html';
+
+const thread = (): ParsedThread => {
+  const r = parseVb4Page(fixture('vb4-thread.html'), THREAD_URL, '20120320120000');
+  if (r.kind !== 'thread') throw new Error('fixture did not parse');
+  return r;
+};
+
+const printed = (): ParsedThread => {
+  const r = parseVb4Page(fixture('vb4-print.html'), PRINT_URL, '20120320120000');
+  if (r.kind !== 'thread') throw new Error('fixture did not parse');
+  return r;
+};
+
+describe('vBulletin 4 pages', () => {
+  it('reads thread pages: numbers, authors, dates, quotes and code', () => {
+    const t = thread();
+    expect(t).toMatchObject({
+      threadId: 200001,
+      title: 'Best budget graphics card?',
+      page: 2,
+      pages: 3,
+      forum: { legacyId: null, slug: 'graphics-cards', name: 'Graphics Cards', category: 'HARDWARE' },
+    });
+    const [first, second] = t.posts;
+    expect(first).toMatchObject({ legacyId: 3000001, author: 'Old Timer' });
+    expect(new Date((first?.postedAt ?? 0) * 1000).toISOString()).toBe('2012-03-14T21:05:00.000Z');
+    expect(first?.body).toBe(
+      '> Newbie wrote:\n> Should I get a 7850?\n\nYes, the 7850 is great value.\n\nCode:\n  clock: 860\n  memory: 2GB',
+    );
+    expect(second).toMatchObject({ legacyId: 3000002, author: 'A Guest', body: 'Agreed.' });
+    expect(new Date((second?.postedAt ?? 0) * 1000).toISOString()).toBe('2012-03-20T10:15:00.000Z');
+  });
+
+  it('reads printable pages the same way, without post numbers', () => {
+    const p = printed();
+    expect(p).toMatchObject({ threadId: 200001, page: 1, pages: 1, forum: { slug: 'graphics-cards' } });
+    expect(p.posts.map((x) => [x.legacyId, x.author])).toEqual([
+      [null, 'Old Timer'],
+      [null, 'Newbie'],
+    ]);
+    expect(p.posts[0]?.body).toBe(thread().posts[0]?.body);
+  });
+
+  it('recognises vBulletin 4 and skips pages without posts', () => {
+    expect(isVb4Page(fixture('vb4-thread.html'))).toBe(true);
+    expect(isVb4Page(fixture('vb3-thread.html'))).toBe(false);
+    const empty = '<html><body>vBulletin 4<div id="postlist"><ol id="posts"></ol></div></body></html>';
+    expect(parseVb4Page(empty, THREAD_URL, '')).toEqual({ kind: 'skip', reason: 'no-posts' });
+    expect(parseVb4Page('<html><body>vBulletin 4</body></html>', THREAD_URL, '')).toEqual({
+      kind: 'skip',
+      reason: 'not-a-thread',
+    });
+  });
+
+  it('finds thread numbers and board slugs in URLs', () => {
+    expect(threadIdFromUrl(THREAD_URL)).toBe(200001);
+    expect(threadIdFromUrl('https://forums.hexus.net/showthread.php?t=55')).toBe(55);
+    expect(threadIdFromUrl('https://forums.hexus.net/showthread.php/77-Title')).toBe(77);
+    expect(threadIdFromUrl('https://forums.hexus.net/')).toBeNull();
+    expect(boardSlugFromUrl(THREAD_URL)).toBe('graphics-cards');
+    expect(boardSlugFromUrl('https://forums.hexus.net/archive/f-7.html')).toBeNull();
+    expect(boardSlugFromUrl('https://forums.hexus.net/x.html')).toBeNull();
+  });
+});
+
+describe('page keys', () => {
+  it('keys vBSEO pages by thread and file name, and leaves out single-post links', () => {
+    expect(vb4PageKey(THREAD_URL)).toBe('v4:200001:best-budget-graphics-card-2');
+    expect(
+      vb4PageKey('http://forums.hexus.net:80/graphics-cards/200001-best-budget-graphics-card-print.html'),
+    ).toBe('v4:200001:best-budget-graphics-card-print');
+    expect(vb4PageKey('https://forums.hexus.net/graphics-cards/200001-best-post3000001.html')).toBeNull();
+    expect(vb4PageKey('https://forums.hexus.net/members/oldtimer.html')).toBeNull();
+    expect(pageKey(THREAD_URL)).toBe('v4:200001:best-budget-graphics-card-2');
+    expect(pageKey('https://forums.hexus.net/archive/index.php/t-9-p-2.html')).toBe('lite:9:2');
+  });
+});
+
+describe('Common Crawl', () => {
+  const record = (url: string, length: number): CcRecord => ({
+    crawl: 'CC-MAIN-2020-50',
+    url,
+    timestamp: '20201125000000',
+    status: '200',
+    filename: 'crawl-data/x.warc.gz',
+    offset: 10,
+    length,
+  });
+
+  it('parses index lines, keeping successful thread pages', () => {
+    const lines = [
+      JSON.stringify({
+        url: THREAD_URL,
+        status: '200',
+        filename: 'f',
+        offset: '5',
+        length: '9',
+        timestamp: 't',
+      }),
+      JSON.stringify({ url: THREAD_URL, status: '301', filename: 'f', offset: '5', length: '9' }),
+      JSON.stringify({ url: 'https://forums.hexus.net/members/x.html', status: '200', filename: 'f' }),
+      '{not json',
+      'garbage',
+    ].join('\n');
+    expect(parseCcIndex('C', lines)).toEqual([
+      { crawl: 'C', url: THREAD_URL, timestamp: 't', status: '200', filename: 'f', offset: 5, length: 9 },
+    ]);
+    expect(ccPageUrl('C', 3)).toBe(
+      'https://index.commoncrawl.org/C-index?url=forums.hexus.net%2F*&output=json&filter=status:200&page=3',
+    );
+  });
+
+  it('keeps the largest copy of each page', () => {
+    const best = bestCcRecords([record(THREAD_URL, 5), record(THREAD_URL, 9), record(PRINT_URL, 1)]);
+    expect([...best.values()].map((r) => r.length)).toEqual([9, 1]);
+  });
+
+  it('extracts the page from a WARC record, chunked or not', () => {
+    const warc = (http: string) => gzipSync(Buffer.from(`WARC/1.0\r\nWARC-Type: response\r\n\r\n${http}`));
+    expect(warcBody(warc('HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<p>hi</p>'))?.toString()).toBe(
+      '<p>hi</p>',
+    );
+    expect(
+      warcBody(
+        warc('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n<p>h\r\n5\r\ni</p>\r\n0\r\n\r\n'),
+      )?.toString(),
+    ).toBe('<p>hi</p>');
+    expect(warcBody(gzipSync(Buffer.from('WARC/1.0 no blank lines')))).toBeNull();
+  });
+
+  it('sends an honest user agent and byte ranges', () => {
+    expect(curlArgs('u', 'o', { range: { offset: 10, length: 5 } })).toEqual(
+      expect.arrayContaining(['-A', USER_AGENT, '-r', '10-14']),
+    );
+    expect(curlArgs('u', 'o')).not.toContain('-r');
+  });
+});
+
+describe('the static copy', () => {
+  it('builds listing and page URLs and reads listings', () => {
+    expect(boardListingUrl(79, 1)).toBe('https://forums.hexus.net/archive/f-79.html');
+    expect(boardListingUrl(79, 3)).toBe('https://forums.hexus.net/archive/f-79-p-3.html');
+    const listing =
+      '<a href="f-79-p-2.html">2</a><a href="f-79-p-145.html">145</a>' +
+      '<a href="../hexus-news/1-a.html">a</a><a href="../hexus-news/1-a.html">dup</a>' +
+      '<a href="../hexus-news/index.html">board</a><a href="../hexus-news/2-b.html#post9">b</a>';
+    expect(listingPageCount(listing, 79)).toBe(145);
+    expect(listingPageCount('', 7)).toBe(1);
+    expect(threadUrlsInListing(listing)).toEqual(['https://forums.hexus.net/hexus-news/1-a.html']);
+    expect(threadPageUrl('https://x/hexus-news/1-a.html', 1)).toBe('https://x/hexus-news/1-a.html');
+    expect(threadPageUrl('https://x/hexus-news/1-a.html', 3)).toBe('https://x/hexus-news/1-a-3.html');
+    expect(staticFileName('https://forums.hexus.net/hexus-news/1-a.html')).toBe(
+      'hexus-news_1-a_html.html.gz',
+    );
+  });
+});
+
+describe('importing from several sources', () => {
+  it('stores a post once when it appears on a printable page and a normal page', () => {
+    const db = openDb(':memory:');
+    const fromPrint = importPage(db, printed(), PRINT_URL, 0);
+    expect(fromPrint.added).toBe(2);
+    const t = thread();
+    // The same first post, now with its real number; the second post is new.
+    const fromThread = importPage(db, t, THREAD_URL, 0);
+    expect(fromThread.added).toBe(1);
+    const posts = listPosts(db, fromPrint.threadId, 1).items;
+    expect(posts).toHaveLength(3);
+    expect(posts.find((p) => p.author === 'Old Timer')?.legacy_id).toBe(3000001);
+    expect(importPage(db, t, THREAD_URL, 0).added).toBe(0);
+  });
+
+  it('matches posts whose author was anonymised in the static copy', () => {
+    const db = openDb(':memory:');
+    importPage(db, thread(), THREAD_URL, 0);
+    const anonymous = {
+      ...thread(),
+      posts: thread().posts.map((p) => ({ ...p, legacyId: null, author: 'deleted' })),
+    };
+    expect(importPage(db, anonymous, THREAD_URL, 0).added).toBe(0);
+  });
+
+  it('creates boards from slugs and names them properly when a page shows the name', () => {
+    const db = openDb(':memory:');
+    const slugOnly = {
+      ...printed(),
+      forum: { legacyId: null, slug: 'graphics-cards', name: nameFromSlug('graphics-cards'), category: null },
+    };
+    const { threadId } = importPage(db, slugOnly, PRINT_URL, 0);
+    expect(listForumSummaries(db).find((f) => f.name === 'Graphics Cards')).toBeDefined();
+    importPage(db, thread(), THREAD_URL, 0);
+    const board = listForumSummaries(db).find((f) => f.name === 'Graphics Cards');
+    expect(board?.category).toBe('Hexus.net archive: HARDWARE');
+    expect(findThread(db, threadId)?.forum_id).toBe(board?.id);
+    expect(nameFromSlug('antec-care-hexus')).toBe('Antec Care Hexus');
+  });
+
+  it('reuses a board seen earlier under the same name', () => {
+    const db = openDb(':memory:');
+    const vb3 = {
+      ...thread(),
+      threadId: 9,
+      forum: { legacyId: 18, name: 'Graphics Cards', category: 'HARDWARE' },
+    };
+    importPage(db, vb3, 'u', 0);
+    importPage(db, thread(), THREAD_URL, 0);
+    expect(listForumSummaries(db).filter((f) => f.name === 'Graphics Cards')).toHaveLength(1);
+  });
+
+  it('fingerprints ignore quotes, case and punctuation, and earlier posts get one', () => {
+    expect(postFingerprint(1, 5, '> quoted\nHello, World!')).toBe(postFingerprint(1, 5, 'hello world'));
+    expect(postFingerprint(1, 5, '> only a quote')).not.toBe(postFingerprint(1, 5, '> another quote'));
+    expect(postFingerprint(1, 5, 'x')).not.toBe(postFingerprint(2, 5, 'x'));
+    const db = openDb(':memory:');
+    importPage(db, thread(), THREAD_URL, 0);
+    db.prepare('UPDATE posts SET fingerprint = NULL').run();
+    expect(backfillFingerprints(db)).toBe(2);
+    expect(backfillFingerprints(db)).toBe(0);
+  });
+});
+
+describe('saved pages', () => {
+  it('lists pages from every source and picks the right parser', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'hexus-sources-'));
+    for (const dir of ['raw', 'static/raw', 'cc/raw']) mkdirSync(path.join(root, dir), { recursive: true });
+    writeFileSync(
+      path.join(root, 'fetched.jsonl'),
+      `${JSON.stringify({ key: 't:1:1:', timestamp: '20050101000000', original: 'http://forums.hexus.net/showthread.php?t=1', status: 200, file: 'w.html.gz' })}\n` +
+        `${JSON.stringify({ key: 't:2:1:', timestamp: '20050101000000', original: 'x', status: 404, file: null })}\n`,
+    );
+    writeFileSync(
+      path.join(root, 'static', 'fetched.jsonl'),
+      `${JSON.stringify({ url: THREAD_URL, status: 200, file: 's.html.gz' })}\n`,
+    );
+    writeFileSync(
+      path.join(root, 'cc', 'fetched.jsonl'),
+      `${JSON.stringify({ url: PRINT_URL, timestamp: '20201125093000', status: 200, file: 'c.html.gz' })}\n`,
+    );
+    const pages = savedPages(root);
+    expect(pages.map((p) => [p.source, p.id])).toEqual([
+      ['wayback', 'wayback/w.html.gz'],
+      ['cc', 'cc/c.html.gz'],
+      ['static', 'static/s.html.gz'],
+    ]);
+    expect(pages[0]?.sourceUrl).toBe(
+      'https://web.archive.org/web/20050101000000/http://forums.hexus.net/showthread.php?t=1',
+    );
+    expect(pages[2]?.timestamp).toBe(STATIC_TIMESTAMP);
+    expect(parseSavedPage(fixture('vb4-print.html'), { url: PRINT_URL, timestamp: '' }).kind).toBe('thread');
+    expect(parseSavedPage(fixture('vb3-thread.html'), { url: 'x', timestamp: '20050101000000' }).kind).toBe(
+      'thread',
+    );
+  });
+});

@@ -1,27 +1,67 @@
+import { createHash } from 'node:crypto';
 import type { Db } from '../db.ts';
 import { createForum } from '../repo.ts';
 import type { ParsedForum, ParsedThread } from './parse.ts';
+import { nameFromSlug } from './vb4.ts';
+
+export { nameFromSlug };
 
 export const ARCHIVE_CATEGORY = 'Hexus.net archive';
 const UNSORTED: ParsedForum = { legacyId: 0, name: 'Unsorted threads', category: null };
 
+const archiveCategory = (category: string | null): string =>
+  category ? `${ARCHIVE_CATEGORY}: ${category}` : ARCHIVE_CATEGORY;
+
+type ForumRow = { readonly id: number; readonly name: string; readonly legacy_slug: string | null };
+
+const findForum = (db: Db, f: ParsedForum): ForumRow | undefined => {
+  const by = (sql: string, value: unknown) =>
+    db.prepare(`SELECT id, name, legacy_slug FROM forums WHERE is_archive = 1 AND ${sql}`).get(value) as
+      | ForumRow
+      | undefined;
+  return (
+    (f.legacyId !== null ? by('legacy_id = ?', f.legacyId) : undefined) ??
+    (f.slug ? by('legacy_slug = ?', f.slug) : undefined) ??
+    by('name = ? COLLATE NOCASE', f.name)
+  );
+};
+
+/**
+ * Finds or creates the archive board. Boards are matched by number (vBulletin 3 pages), URL slug
+ * (vBulletin 4 pages) or name, so the same board seen in different eras becomes one board.
+ */
 const ensureForum = (db: Db, forum: ParsedForum | null): number => {
   const f = forum ?? UNSORTED;
-  const existing = db.prepare('SELECT id FROM forums WHERE legacy_id = ?').get(f.legacyId) as
-    | { id: number }
-    | undefined;
-  if (existing) return existing.id;
-  return createForum(db, {
-    category: f.category ? `${ARCHIVE_CATEGORY}: ${f.category}` : ARCHIVE_CATEGORY,
+  const existing = findForum(db, f);
+  if (existing) {
+    if (f.slug && existing.legacy_slug === null) {
+      db.prepare('UPDATE forums SET legacy_slug = ? WHERE id = ?').run(f.slug, existing.id);
+    }
+    // A board first seen only by its slug gets its real name once a page shows it.
+    if (f.slug && f.category !== null && existing.name === nameFromSlug(f.slug)) {
+      db.prepare('UPDATE forums SET name = ?, category = ? WHERE id = ?').run(
+        f.name,
+        archiveCategory(f.category),
+        existing.id,
+      );
+    }
+    return existing.id;
+  }
+  const id = createForum(db, {
+    category: archiveCategory(f.category),
     name: f.name,
     description: 'Recovered from the original Hexus.net forums.',
-    sortOrder: f.legacyId,
+    sortOrder: f.legacyId ?? 1000,
     isArchive: true,
-    legacyId: f.legacyId,
+    ...(f.legacyId !== null ? { legacyId: f.legacyId } : {}),
   });
+  if (f.slug) db.prepare('UPDATE forums SET legacy_slug = ? WHERE id = ?').run(f.slug, id);
+  return id;
 };
 
 const ensureThread = (db: Db, page: ParsedThread, sourceUrl: string, fallbackTime: number): number => {
+  // Always resolved, so a board first seen only by its slug is renamed when a fuller page arrives.
+  const forumId = ensureForum(db, page.forum);
   const existing = db.prepare('SELECT id FROM threads WHERE legacy_id = ?').get(page.threadId) as
     | { id: number }
     | undefined;
@@ -43,15 +83,8 @@ const ensureThread = (db: Db, page: ParsedThread, sourceUrl: string, fallbackTim
         `INSERT INTO threads (forum_id, title, author, created_at, last_post_at, is_archived, legacy_id, source_url)
          VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
       )
-      .run(
-        ensureForum(db, page.forum),
-        page.title,
-        first?.author ?? 'Unknown',
-        when,
-        when,
-        page.threadId,
-        sourceUrl,
-      ).lastInsertRowid,
+      .run(forumId, page.title, first?.author ?? 'Unknown', when, when, page.threadId, sourceUrl)
+      .lastInsertRowid,
   );
 };
 
@@ -67,22 +100,70 @@ const refreshThread = (db: Db, threadId: number): void => {
   ).run({ id: threadId });
 };
 
+/**
+ * Identifies a post across sources that number posts differently (printable pages have no post
+ * numbers) or show different author names (the 2025 static copy shows "deleted"): the thread, the
+ * time and the start of the post's own words, ignoring quotes, case and punctuation.
+ */
+export const postFingerprint = (threadLegacyId: number, postedAt: number | null, body: string): string => {
+  const words = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const own = words(
+    body
+      .split('\n')
+      .filter((line) => !line.startsWith('>'))
+      .join(' '),
+  );
+  const text = (own || words(body)).slice(0, 80);
+  return createHash('sha1')
+    .update(`${threadLegacyId}|${postedAt ?? '-'}|${text}`)
+    .digest('hex');
+};
+
+/** Gives archived posts imported before fingerprints existed a fingerprint. Returns how many. */
+export const backfillFingerprints = (db: Db): number => {
+  const rows = db
+    .prepare(
+      `SELECT p.id, p.body, p.created_at, t.legacy_id AS thread_legacy
+       FROM posts p JOIN threads t ON t.id = p.thread_id
+       WHERE p.is_archived = 1 AND p.fingerprint IS NULL AND t.legacy_id IS NOT NULL`,
+    )
+    .all() as { id: number; body: string; created_at: number; thread_legacy: number }[];
+  const update = db.prepare('UPDATE OR IGNORE posts SET fingerprint = ? WHERE id = ?');
+  return db.transaction(
+    () =>
+      rows.filter(
+        (r) => update.run(postFingerprint(r.thread_legacy, r.created_at, r.body), r.id).changes === 1,
+      ).length,
+  )();
+};
+
 export type PageImport = { readonly threadId: number; readonly added: number };
 
-/** Imports one parsed page. Safe to repeat: posts are keyed by their original Hexus post number. */
+/**
+ * Imports one parsed page. Safe to repeat and to mix sources: a post already held (by its original
+ * number or its fingerprint) is skipped, and a post number learnt later is filled in.
+ */
 export const importPage = (db: Db, page: ParsedThread, sourceUrl: string, fallbackTime: number): PageImport =>
   db.transaction(() => {
     const threadId = ensureThread(db, page, sourceUrl, fallbackTime);
+    const known = db.prepare('SELECT 1 FROM posts WHERE legacy_id = ?');
     const insert = db.prepare(
-      `INSERT OR IGNORE INTO posts (thread_id, author, body, created_at, is_archived, legacy_id)
-       VALUES (?, ?, ?, ?, 1, ?)`,
+      `INSERT OR IGNORE INTO posts (thread_id, author, body, created_at, is_archived, legacy_id, fingerprint)
+       VALUES (?, ?, ?, ?, 1, ?, ?)`,
+    );
+    const learnNumber = db.prepare(
+      'UPDATE posts SET legacy_id = ? WHERE fingerprint = ? AND legacy_id IS NULL',
     );
     const added = page.posts
       .filter((p) => p.body.length > 0)
-      .reduce(
-        (n, p) => n + insert.run(threadId, p.author, p.body, p.postedAt ?? fallbackTime, p.legacyId).changes,
-        0,
-      );
+      .filter((p) => p.legacyId === null || known.get(p.legacyId) === undefined)
+      .reduce((n, p) => {
+        const at = p.postedAt ?? fallbackTime;
+        const fingerprint = postFingerprint(page.threadId, at, p.body);
+        const changes = insert.run(threadId, p.author, p.body, at, p.legacyId, fingerprint).changes;
+        if (changes === 0 && p.legacyId !== null) learnNumber.run(p.legacyId, fingerprint);
+        return n + changes;
+      }, 0);
     refreshThread(db, threadId);
     return { threadId, added };
   })();
