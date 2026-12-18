@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { rawUrl } from './cdx.ts';
+import { isLitePage, parseLitePage } from './lite.ts';
 import { type ParseResult, parseThreadPage } from './parse.ts';
 import { type ManifestEntry, paths, readJsonl } from './store.ts';
 import { isVb4Page, parseVb4Page } from './vb4.ts';
@@ -71,5 +72,8 @@ export const savedPages = (root: string): readonly SavedPage[] => {
 };
 
 /** Picks the parser for the page's vBulletin version. */
-export const parseSavedPage = (html: string, page: Pick<SavedPage, 'url' | 'timestamp'>): ParseResult =>
-  isVb4Page(html) ? parseVb4Page(html, page.url, page.timestamp) : parseThreadPage(html, page.timestamp);
+export const parseSavedPage = (html: string, page: Pick<SavedPage, 'url' | 'timestamp'>): ParseResult => {
+  if (isLitePage(html, page.url)) return parseLitePage(html, page.url, page.timestamp);
+  if (isVb4Page(html)) return parseVb4Page(html, page.url, page.timestamp);
+  return parseThreadPage(html, page.timestamp);
+};

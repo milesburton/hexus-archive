@@ -135,6 +135,8 @@ const MIGRATIONS: readonly string[] = [
   ALTER TABLE posts ADD COLUMN fingerprint TEXT;
   CREATE UNIQUE INDEX idx_posts_fingerprint ON posts(fingerprint) WHERE fingerprint IS NOT NULL;
   `,
+  // Fingerprints now use the end of a post; the importer recomputes cleared ones.
+  `UPDATE posts SET fingerprint = NULL;`,
 ];
 
 export const migrate = (db: Db): number => {

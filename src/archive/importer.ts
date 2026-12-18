@@ -101,9 +101,10 @@ const refreshThread = (db: Db, threadId: number): void => {
 };
 
 /**
- * Identifies a post across sources that number posts differently (printable pages have no post
- * numbers) or show different author names (the 2025 static copy shows "deleted"): the thread, the
- * time and the start of the post's own words, ignoring quotes, case and punctuation.
+ * Identifies a post across sources that render it differently: printable and lite pages have no
+ * post numbers, older pages put the post's title first, lite pages show quotes as plain text, and the
+ * 2025 static copy shows authors as "deleted". So it uses the thread, the time and the *end* of the
+ * post's own words (ignoring "> " quote lines, case and punctuation).
  */
 export const postFingerprint = (threadLegacyId: number, postedAt: number | null, body: string): string => {
   const words = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -113,7 +114,7 @@ export const postFingerprint = (threadLegacyId: number, postedAt: number | null,
       .filter((line) => !line.startsWith('>'))
       .join(' '),
   );
-  const text = (own || words(body)).slice(0, 80);
+  const text = (own || words(body)).slice(-80);
   return createHash('sha1')
     .update(`${threadLegacyId}|${postedAt ?? '-'}|${text}`)
     .digest('hex');
@@ -147,9 +148,19 @@ export const importPage = (db: Db, page: ParsedThread, sourceUrl: string, fallba
   db.transaction(() => {
     const threadId = ensureThread(db, page, sourceUrl, fallbackTime);
     const known = db.prepare('SELECT 1 FROM posts WHERE legacy_id = ?');
+    // Pages from different sources render a post differently; a named author posting in the same
+    // minute of the same thread is the same post. ("deleted" and "Guest" are not names.)
+    const sameAuthorSameMinute = db.prepare(
+      `SELECT 1 FROM posts WHERE thread_id = ? AND created_at = ? AND author = ? COLLATE NOCASE
+       AND author NOT IN ('deleted', 'Guest', 'Unknown')`,
+    );
     const insert = db.prepare(
       `INSERT OR IGNORE INTO posts (thread_id, author, body, created_at, is_archived, legacy_id, fingerprint)
        VALUES (?, ?, ?, ?, 1, ?, ?)`,
+    );
+    const learnNumberByAuthor = db.prepare(
+      `UPDATE posts SET legacy_id = ? WHERE thread_id = ? AND created_at = ? AND author = ? COLLATE NOCASE
+       AND legacy_id IS NULL`,
     );
     const learnNumber = db.prepare(
       'UPDATE posts SET legacy_id = ? WHERE fingerprint = ? AND legacy_id IS NULL',
@@ -159,6 +170,10 @@ export const importPage = (db: Db, page: ParsedThread, sourceUrl: string, fallba
       .filter((p) => p.legacyId === null || known.get(p.legacyId) === undefined)
       .reduce((n, p) => {
         const at = p.postedAt ?? fallbackTime;
+        if (p.postedAt !== null && sameAuthorSameMinute.get(threadId, at, p.author) !== undefined) {
+          if (p.legacyId !== null) learnNumberByAuthor.run(p.legacyId, threadId, at, p.author);
+          return n;
+        }
         const fingerprint = postFingerprint(page.threadId, at, p.body);
         const changes = insert.run(threadId, p.author, p.body, at, p.legacyId, fingerprint).changes;
         if (changes === 0 && p.legacyId !== null) learnNumber.run(p.legacyId, fingerprint);

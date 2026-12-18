@@ -19,6 +19,7 @@ import {
 } from '../src/archive/commoncrawl.ts';
 import { curlArgs, USER_AGENT } from '../src/archive/http.ts';
 import { backfillFingerprints, importPage, nameFromSlug, postFingerprint } from '../src/archive/importer.ts';
+import { isLitePage, parseLitePage } from '../src/archive/lite.ts';
 import type { ParsedThread } from '../src/archive/parse.ts';
 import { parseSavedPage, STATIC_TIMESTAMP, savedPages } from '../src/archive/sources.ts';
 import {
@@ -237,6 +238,19 @@ describe('importing from several sources', () => {
     expect(nameFromSlug('antec-care-hexus')).toBe('Antec Care Hexus');
   });
 
+  it('treats the same author posting in the same minute of a thread as the same post', () => {
+    const db = openDb(':memory:');
+    importPage(db, thread(), THREAD_URL, 0);
+    const titled = {
+      ...thread(),
+      posts: thread().posts.map((p) => ({ ...p, legacyId: null, body: `A title\n\n${p.body}` })),
+    };
+    expect(importPage(db, titled, THREAD_URL, 0).added).toBe(0);
+    const anonymous = { ...titled, posts: titled.posts.map((p) => ({ ...p, author: 'deleted' })) };
+    // Without a real author to go on, a changed short post is a different post.
+    expect(importPage(db, anonymous, THREAD_URL, 0).added).toBe(2);
+  });
+
   it('reuses a board seen earlier under the same name', () => {
     const db = openDb(':memory:');
     const vb3 = {
@@ -251,6 +265,12 @@ describe('importing from several sources', () => {
 
   it('fingerprints ignore quotes, case and punctuation, and earlier posts get one', () => {
     expect(postFingerprint(1, 5, '> quoted\nHello, World!')).toBe(postFingerprint(1, 5, 'hello world'));
+    // A title or plain-text quote in front does not matter; the end of the post does.
+    const long =
+      'and that is why the 7850 was the best value graphics card you could buy in the spring of 2012, or so everybody on the forum said at the time';
+    expect(postFingerprint(1, 5, `Post title\n\nQuote: earlier words\n${long}`)).toBe(
+      postFingerprint(1, 5, long),
+    );
     expect(postFingerprint(1, 5, '> only a quote')).not.toBe(postFingerprint(1, 5, '> another quote'));
     expect(postFingerprint(1, 5, 'x')).not.toBe(postFingerprint(2, 5, 'x'));
     const db = openDb(':memory:');
@@ -379,5 +399,40 @@ describe("Common Crawl's published index", () => {
     ]);
     expect(records.map((r) => r.url)).toEqual([THREAD_URL, PRINT_URL]);
     expect(indexFileUrl('C', 'f')).toBe('https://data.commoncrawl.org/cc-index/collections/C/indexes/f');
+  });
+});
+
+describe('lite archive pages', () => {
+  const LITE_URL = 'http://forums.hexus.net:80/archive/index.php/t-500-p-2.html';
+
+  it('reads every post with its board and page', () => {
+    const r = parseLitePage(fixture('vb3-lite.html'), LITE_URL, '20060101000000');
+    expect(r).toMatchObject({
+      kind: 'thread',
+      threadId: 500,
+      title: 'Old & famous thread',
+      page: 2,
+      pages: 3,
+      forum: { legacyId: 17, name: 'Question Time', category: 'HEXUS.channels' },
+    });
+    if (r.kind !== 'thread') return;
+    expect(r.posts.map((p) => [p.legacyId, p.author, p.body])).toEqual([
+      [null, 'Rave', 'First line\nsecond line'],
+      [null, 'skins', 'Agreed'],
+    ]);
+    expect(new Date((r.posts[0]?.postedAt ?? 0) * 1000).toISOString()).toBe('2004-02-27T16:28:00.000Z');
+  });
+
+  it('is recognised by URL or markup and skips empty pages', () => {
+    expect(isLitePage('', LITE_URL)).toBe(true);
+    expect(isLitePage(fixture('vb3-lite.html'), 'x')).toBe(true);
+    expect(isLitePage(fixture('vb3-thread.html'), 'x')).toBe(false);
+    expect(parseLitePage('<html></html>', LITE_URL, '')).toEqual({ kind: 'skip', reason: 'no-posts' });
+    expect(parseLitePage(fixture('vb3-lite.html'), 'x', '').kind).toBe('thread');
+    expect(parseLitePage('<div class="post"><div class="posttext">x</div></div>', 'x', '')).toEqual({
+      kind: 'skip',
+      reason: 'no-thread-id',
+    });
+    expect(parseSavedPage(fixture('vb3-lite.html'), { url: LITE_URL, timestamp: '' }).kind).toBe('thread');
   });
 });
