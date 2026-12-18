@@ -1,0 +1,55 @@
+{
+  "name": "hexus-archive",
+  "version": "0.2.0",
+  "description": "Hexus Archive @ MilesBurton.com: a community forum for former Hexus.net members, with posts recovered from the Wayback Machine",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "dev": "node --watch src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "coverage": "vitest run --coverage",
+    "check": "npm run lint && npm run typecheck && npm test",
+    "user:role": "node dist/cli/set-role.js",
+    "user:password": "node dist/cli/reset-password.js",
+    "user:create-admin": "node dist/cli/create-admin.js",
+    "user:reset-2fa": "node dist/cli/reset-2fa.js",
+    "archive:list": "node dist/archive/cli-list.js",
+    "archive:fetch": "node dist/archive/cli-fetch.js",
+    "archive:import": "node dist/archive/cli-import.js",
+    "docs:dev": "npm --prefix docs run dev",
+    "docs:build": "npm --prefix docs run build"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "cheerio": "^1.2.0",
+    "domhandler": "^5.0.3",
+    "express": "^5.3.0",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/express": "^5.0.6",
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^26.6.12",
+    "@types/qrcode": "^1.5.6",
+    "@types/supertest": "^7.2.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "axe-core": "^4.14.1",
+    "jsdom": "^31.3.0",
+    "supertest": "^7.3.2",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

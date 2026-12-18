@@ -1,0 +1,563 @@
+import { type Db, now } from './db.ts';
+import type {
+  Forum,
+  ForumSummary,
+  ModLogEntry,
+  Page,
+  Post,
+  PostWithAuthor,
+  ReportView,
+  Role,
+  SearchHit,
+  Thread,
+  ThreadWithForum,
+  User,
+} from './model.ts';
+import { pageWindow } from './paging.ts';
+
+export const THREADS_PER_PAGE = 25;
+export const POSTS_PER_PAGE = 20;
+export const MEMBERS_PER_PAGE = 50;
+export const RESULTS_PER_PAGE = 25;
+
+const USER_COLUMNS =
+  'id, username, email, role, joined_at, post_count, banned_at, ban_reason, must_change_password, totp_enabled_at';
+
+// Users
+
+export const findUserById = (db: Db, id: number): User | undefined =>
+  db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`).get(id) as User | undefined;
+
+export const findUserByName = (db: Db, username: string): User | undefined =>
+  db.prepare(`SELECT ${USER_COLUMNS} FROM users WHERE username = ?`).get(username) as User | undefined;
+
+export const findPasswordHash = (db: Db, userId: number): string | undefined =>
+  (
+    db.prepare('SELECT password_hash FROM users WHERE id = ?').get(userId) as
+      | { password_hash: string }
+      | undefined
+  )?.password_hash;
+
+export const usernameOrEmailTaken = (db: Db, username: string, email: string): boolean =>
+  db.prepare('SELECT 1 FROM users WHERE username = ? OR email = ?').get(username, email) !== undefined;
+
+export const createUser = (
+  db: Db,
+  input: {
+    readonly username: string;
+    readonly email: string;
+    readonly passwordHash: string;
+    readonly role?: Role;
+    readonly mustChangePassword?: boolean;
+  },
+): number =>
+  Number(
+    db
+      .prepare(
+        `INSERT INTO users (username, email, password_hash, role, joined_at, must_change_password)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.username,
+        input.email,
+        input.passwordHash,
+        input.role ?? 'member',
+        now(),
+        input.mustChangePassword ? 1 : 0,
+      ).lastInsertRowid,
+  );
+
+export const setUserRole = (db: Db, userId: number, role: Role): void => {
+  db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, userId);
+};
+
+export const setUserBan = (db: Db, userId: number, reason: string | null): void => {
+  db.prepare('UPDATE users SET banned_at = ?, ban_reason = ? WHERE id = ?').run(
+    reason === null ? null : now(),
+    reason,
+    userId,
+  );
+  if (reason !== null) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+};
+
+/** Replaces the password and signs the member out everywhere. */
+export const setPasswordHash = (db: Db, userId: number, passwordHash: string, mustChange = false): void => {
+  db.transaction(() => {
+    db.prepare('UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?').run(
+      passwordHash,
+      mustChange ? 1 : 0,
+      userId,
+    );
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  })();
+};
+
+export const listMembers = (db: Db, requested: number): Page<User> => {
+  const total = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+  const w = pageWindow(total, MEMBERS_PER_PAGE, requested);
+  const items = db
+    .prepare(`SELECT ${USER_COLUMNS} FROM users ORDER BY joined_at DESC, id DESC LIMIT ? OFFSET ?`)
+    .all(w.limit, w.offset) as User[];
+  return { items, page: w.page, pages: w.pages, total };
+};
+
+// Two-factor authentication
+
+export type TwoFactorState = {
+  readonly secret: string | null;
+  readonly pendingSecret: string | null;
+  readonly lastStep: number | null;
+};
+
+export const findTwoFactor = (db: Db, userId: number): TwoFactorState => {
+  const row = db
+    .prepare('SELECT totp_secret, totp_pending_secret, totp_last_step FROM users WHERE id = ?')
+    .get(userId) as
+    | { totp_secret: string | null; totp_pending_secret: string | null; totp_last_step: number | null }
+    | undefined;
+  return {
+    secret: row?.totp_secret ?? null,
+    pendingSecret: row?.totp_pending_secret ?? null,
+    lastStep: row?.totp_last_step ?? null,
+  };
+};
+
+export const setPendingTotpSecret = (db: Db, userId: number, secret: string | null): void => {
+  db.prepare('UPDATE users SET totp_pending_secret = ? WHERE id = ?').run(secret, userId);
+};
+
+/** Switches two-factor on with the pending secret and replaces any recovery codes. */
+export const enableTwoFactor = (
+  db: Db,
+  userId: number,
+  secret: string,
+  step: number,
+  recoveryCodeHashes: readonly string[],
+): void => {
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE users SET totp_secret = ?, totp_pending_secret = NULL, totp_enabled_at = ?, totp_last_step = ?
+       WHERE id = ?`,
+    ).run(secret, now(), step, userId);
+    replaceRecoveryCodes(db, userId, recoveryCodeHashes);
+  })();
+};
+
+export const replaceRecoveryCodes = (db: Db, userId: number, codeHashes: readonly string[]): void => {
+  db.transaction(() => {
+    db.prepare('DELETE FROM recovery_codes WHERE user_id = ?').run(userId);
+    const insert = db.prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)');
+    for (const hash of codeHashes) insert.run(userId, hash);
+  })();
+};
+
+export const disableTwoFactor = (db: Db, userId: number): void => {
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE users SET totp_secret = NULL, totp_pending_secret = NULL, totp_enabled_at = NULL,
+       totp_last_step = NULL WHERE id = ?`,
+    ).run(userId);
+    db.prepare('DELETE FROM recovery_codes WHERE user_id = ?').run(userId);
+  })();
+};
+
+export const deleteUserSessions = (db: Db, userId: number): void => {
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+};
+
+export const recordTotpStep = (db: Db, userId: number, step: number): void => {
+  db.prepare('UPDATE users SET totp_last_step = ? WHERE id = ?').run(step, userId);
+};
+
+/** Marks a recovery code used; true only the first time a valid code is spent. */
+export const useRecoveryCode = (db: Db, userId: number, codeHash: string): boolean =>
+  db
+    .prepare('UPDATE recovery_codes SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at IS NULL')
+    .run(now(), userId, codeHash).changes === 1;
+
+export const unusedRecoveryCodes = (db: Db, userId: number): number =>
+  (
+    db
+      .prepare('SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ? AND used_at IS NULL')
+      .get(userId) as { n: number }
+  ).n;
+
+export type LoginChallenge = {
+  readonly id: string;
+  readonly user_id: number;
+  readonly next: string;
+  readonly expires_at: number;
+  readonly attempts: number;
+};
+
+export const createLoginChallenge = (
+  db: Db,
+  id: string,
+  userId: number,
+  next: string,
+  ttlSeconds: number,
+): void => {
+  db.prepare('DELETE FROM login_challenges WHERE expires_at <= ?').run(now());
+  db.prepare('INSERT INTO login_challenges (id, user_id, next, expires_at) VALUES (?, ?, ?, ?)').run(
+    id,
+    userId,
+    next,
+    now() + ttlSeconds,
+  );
+};
+
+export const findLoginChallenge = (db: Db, id: string): LoginChallenge | undefined =>
+  db.prepare('SELECT * FROM login_challenges WHERE id = ? AND expires_at > ?').get(id, now()) as
+    | LoginChallenge
+    | undefined;
+
+export const countChallengeAttempt = (db: Db, id: string): void => {
+  db.prepare('UPDATE login_challenges SET attempts = attempts + 1 WHERE id = ?').run(id);
+};
+
+export const deleteLoginChallenge = (db: Db, id: string): void => {
+  db.prepare('DELETE FROM login_challenges WHERE id = ?').run(id);
+};
+
+// Sessions
+
+export const createSession = (db: Db, id: string, userId: number, ttlSeconds: number): void => {
+  const t = now();
+  db.prepare('INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run(
+    id,
+    userId,
+    t,
+    t + ttlSeconds,
+  );
+};
+
+export const findSessionUser = (db: Db, sessionId: string): User | undefined =>
+  db
+    .prepare(
+      `SELECT u.id, u.username, u.email, u.role, u.joined_at, u.post_count, u.banned_at, u.ban_reason,
+              u.must_change_password, u.totp_enabled_at
+       FROM sessions s JOIN users u ON u.id = s.user_id
+       WHERE s.id = ? AND s.expires_at > ? AND u.banned_at IS NULL`,
+    )
+    .get(sessionId, now()) as User | undefined;
+
+export const deleteSession = (db: Db, sessionId: string): void => {
+  db.prepare('DELETE FROM sessions WHERE id = ?').run(sessionId);
+};
+
+export const purgeExpiredSessions = (db: Db): number =>
+  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now()).changes;
+
+// Forums
+
+export const listForumSummaries = (db: Db): readonly ForumSummary[] =>
+  db
+    .prepare(
+      `SELECT f.*,
+         (SELECT COUNT(*) FROM threads t WHERE t.forum_id = f.id AND t.deleted_at IS NULL) AS thread_count,
+         (SELECT COUNT(*) FROM posts p JOIN threads t ON t.id = p.thread_id
+            WHERE t.forum_id = f.id AND t.deleted_at IS NULL AND p.deleted_at IS NULL) AS post_count,
+         (SELECT MAX(t.last_post_at) FROM threads t WHERE t.forum_id = f.id AND t.deleted_at IS NULL) AS last_post_at
+       FROM forums f ORDER BY f.is_archive, f.sort_order, f.name`,
+    )
+    .all() as ForumSummary[];
+
+export const listForums = (db: Db): readonly Forum[] =>
+  db.prepare('SELECT * FROM forums ORDER BY is_archive, sort_order, name').all() as Forum[];
+
+export const findForum = (db: Db, id: number): Forum | undefined =>
+  db.prepare('SELECT * FROM forums WHERE id = ?').get(id) as Forum | undefined;
+
+export const createForum = (
+  db: Db,
+  input: {
+    readonly category: string;
+    readonly name: string;
+    readonly description: string;
+    readonly sortOrder: number;
+    readonly isArchive?: boolean;
+    readonly legacyId?: number;
+  },
+): number =>
+  Number(
+    db
+      .prepare(
+        'INSERT INTO forums (category, name, description, sort_order, is_archive, legacy_id) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        input.category,
+        input.name,
+        input.description,
+        input.sortOrder,
+        input.isArchive ? 1 : 0,
+        input.legacyId ?? null,
+      ).lastInsertRowid,
+  );
+
+export const updateForum = (
+  db: Db,
+  id: number,
+  input: {
+    readonly category: string;
+    readonly name: string;
+    readonly description: string;
+    readonly sortOrder: number;
+  },
+): void => {
+  db.prepare('UPDATE forums SET category = ?, name = ?, description = ?, sort_order = ? WHERE id = ?').run(
+    input.category,
+    input.name,
+    input.description,
+    input.sortOrder,
+    id,
+  );
+};
+
+export const deleteEmptyForum = (db: Db, id: number): boolean => {
+  const used = db.prepare('SELECT 1 FROM threads WHERE forum_id = ? LIMIT 1').get(id) !== undefined;
+  return used ? false : db.prepare('DELETE FROM forums WHERE id = ?').run(id).changes === 1;
+};
+
+// Threads
+
+export const listThreads = (db: Db, forumId: number, requested: number): Page<Thread> => {
+  const total = (
+    db
+      .prepare('SELECT COUNT(*) AS n FROM threads WHERE forum_id = ? AND deleted_at IS NULL')
+      .get(forumId) as {
+      n: number;
+    }
+  ).n;
+  const w = pageWindow(total, THREADS_PER_PAGE, requested);
+  const items = db
+    .prepare(
+      `SELECT * FROM threads WHERE forum_id = ? AND deleted_at IS NULL
+       ORDER BY is_sticky DESC, last_post_at DESC, id DESC LIMIT ? OFFSET ?`,
+    )
+    .all(forumId, w.limit, w.offset) as Thread[];
+  return { items, page: w.page, pages: w.pages, total };
+};
+
+export const findThread = (db: Db, id: number): ThreadWithForum | undefined =>
+  db
+    .prepare(
+      `SELECT t.*, f.name AS forum_name, f.is_archive AS forum_is_archive
+       FROM threads t JOIN forums f ON f.id = t.forum_id WHERE t.id = ?`,
+    )
+    .get(id) as ThreadWithForum | undefined;
+
+export const createThread = (
+  db: Db,
+  input: { readonly forumId: number; readonly title: string; readonly body: string; readonly user: User },
+): number =>
+  db.transaction(() => {
+    const t = now();
+    const threadId = Number(
+      db
+        .prepare(
+          'INSERT INTO threads (forum_id, title, user_id, author, created_at, last_post_at) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .run(input.forumId, input.title, input.user.id, input.user.username, t, t).lastInsertRowid,
+    );
+    db.prepare('INSERT INTO posts (thread_id, user_id, author, body, created_at) VALUES (?, ?, ?, ?, ?)').run(
+      threadId,
+      input.user.id,
+      input.user.username,
+      input.body,
+      t,
+    );
+    db.prepare('UPDATE users SET post_count = post_count + 1 WHERE id = ?').run(input.user.id);
+    return threadId;
+  })();
+
+export const setThreadFlag = (
+  db: Db,
+  threadId: number,
+  flag: 'is_sticky' | 'is_locked',
+  value: boolean,
+): void => {
+  db.prepare(`UPDATE threads SET ${flag} = ? WHERE id = ?`).run(value ? 1 : 0, threadId);
+};
+
+export const moveThread = (db: Db, threadId: number, forumId: number): void => {
+  db.prepare('UPDATE threads SET forum_id = ? WHERE id = ?').run(forumId, threadId);
+};
+
+export const softDeleteThread = (db: Db, threadId: number): void => {
+  db.prepare('UPDATE threads SET deleted_at = ? WHERE id = ?').run(now(), threadId);
+};
+
+// Posts
+
+export const listPosts = (db: Db, threadId: number, requested: number): Page<PostWithAuthor> => {
+  const total = (
+    db
+      .prepare('SELECT COUNT(*) AS n FROM posts WHERE thread_id = ? AND deleted_at IS NULL')
+      .get(threadId) as {
+      n: number;
+    }
+  ).n;
+  const w = pageWindow(total, POSTS_PER_PAGE, requested);
+  const items = db
+    .prepare(
+      `SELECT p.*, u.role AS author_role, u.post_count AS author_post_count, u.joined_at AS author_joined_at
+       FROM posts p LEFT JOIN users u ON u.id = p.user_id
+       WHERE p.thread_id = ? AND p.deleted_at IS NULL
+       ORDER BY p.created_at, p.id LIMIT ? OFFSET ?`,
+    )
+    .all(threadId, w.limit, w.offset) as PostWithAuthor[];
+  return { items, page: w.page, pages: w.pages, total };
+};
+
+export const findPost = (db: Db, id: number): Post | undefined =>
+  db.prepare('SELECT * FROM posts WHERE id = ?').get(id) as Post | undefined;
+
+export const postPosition = (db: Db, post: Post): number =>
+  (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM posts WHERE thread_id = ? AND deleted_at IS NULL
+         AND (created_at < ? OR (created_at = ? AND id <= ?))`,
+      )
+      .get(post.thread_id, post.created_at, post.created_at, post.id) as { n: number }
+  ).n;
+
+export const addReply = (
+  db: Db,
+  input: { readonly threadId: number; readonly body: string; readonly user: User },
+): number =>
+  db.transaction(() => {
+    const t = now();
+    const postId = Number(
+      db
+        .prepare('INSERT INTO posts (thread_id, user_id, author, body, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(input.threadId, input.user.id, input.user.username, input.body, t).lastInsertRowid,
+    );
+    db.prepare('UPDATE threads SET reply_count = reply_count + 1, last_post_at = ? WHERE id = ?').run(
+      t,
+      input.threadId,
+    );
+    db.prepare('UPDATE users SET post_count = post_count + 1 WHERE id = ?').run(input.user.id);
+    return postId;
+  })();
+
+export const editPost = (db: Db, postId: number, body: string, editorId: number): void => {
+  db.prepare('UPDATE posts SET body = ?, edited_at = ?, edited_by = ? WHERE id = ?').run(
+    body,
+    now(),
+    editorId,
+    postId,
+  );
+};
+
+export const softDeletePost = (db: Db, post: Post): void => {
+  db.transaction(() => {
+    db.prepare('UPDATE posts SET deleted_at = ? WHERE id = ?').run(now(), post.id);
+    db.prepare('UPDATE threads SET reply_count = MAX(reply_count - 1, 0) WHERE id = ?').run(post.thread_id);
+    if (post.user_id !== null) {
+      db.prepare('UPDATE users SET post_count = MAX(post_count - 1, 0) WHERE id = ?').run(post.user_id);
+    }
+  })();
+};
+
+export const isFirstPost = (db: Db, post: Post): boolean =>
+  (
+    db
+      .prepare('SELECT id FROM posts WHERE thread_id = ? ORDER BY created_at, id LIMIT 1')
+      .get(post.thread_id) as { id: number } | undefined
+  )?.id === post.id;
+
+// Reports and moderation log
+
+export const createReport = (db: Db, postId: number, reporterId: number, reason: string): number =>
+  Number(
+    db
+      .prepare('INSERT INTO reports (post_id, reporter_id, reason, created_at) VALUES (?, ?, ?, ?)')
+      .run(postId, reporterId, reason, now()).lastInsertRowid,
+  );
+
+export const listOpenReports = (db: Db): readonly ReportView[] =>
+  db
+    .prepare(
+      `SELECT r.*, u.username AS reporter, p.author AS post_author, p.body AS post_body,
+              t.id AS thread_id, t.title AS thread_title
+       FROM reports r
+       JOIN users u ON u.id = r.reporter_id
+       JOIN posts p ON p.id = r.post_id
+       JOIN threads t ON t.id = p.thread_id
+       WHERE r.resolved_at IS NULL ORDER BY r.created_at`,
+    )
+    .all() as ReportView[];
+
+export const resolveReport = (db: Db, reportId: number, moderatorId: number): boolean =>
+  db
+    .prepare('UPDATE reports SET resolved_at = ?, resolved_by = ? WHERE id = ? AND resolved_at IS NULL')
+    .run(now(), moderatorId, reportId).changes === 1;
+
+export const logAction = (
+  db: Db,
+  entry: {
+    readonly actorId: number | null;
+    readonly action: string;
+    readonly targetType: string;
+    readonly targetId: number;
+    readonly detail?: string;
+  },
+): void => {
+  db.prepare(
+    'INSERT INTO mod_log (actor_id, action, target_type, target_id, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(entry.actorId, entry.action, entry.targetType, entry.targetId, entry.detail ?? '', now());
+};
+
+export const recentModLog = (db: Db, limit = 50): readonly ModLogEntry[] =>
+  db
+    .prepare(
+      `SELECT m.id, u.username AS actor, m.action, m.target_type, m.target_id, m.detail, m.created_at
+       FROM mod_log m LEFT JOIN users u ON u.id = m.actor_id ORDER BY m.id DESC LIMIT ?`,
+    )
+    .all(limit) as ModLogEntry[];
+
+// Search
+
+const MARK_START = '';
+const MARK_END = '';
+export const SNIPPET_MARKS = { start: MARK_START, end: MARK_END } as const;
+
+export const toFtsQuery = (input: string): string | null => {
+  const terms = input
+    .split(/\s+/)
+    .map((t) => t.replace(/"/g, '').trim())
+    .filter((t) => t.length > 0)
+    .slice(0, 12);
+  return terms.length === 0 ? null : terms.map((t) => `"${t}"`).join(' ');
+};
+
+export const searchPosts = (db: Db, input: string, requested: number): Page<SearchHit> => {
+  const query = toFtsQuery(input);
+  if (query === null) return { items: [], page: 1, pages: 1, total: 0 };
+  const from = `FROM posts_fts f
+    JOIN posts p ON p.id = f.rowid
+    JOIN threads t ON t.id = p.thread_id
+    WHERE posts_fts MATCH ? AND p.deleted_at IS NULL AND t.deleted_at IS NULL`;
+  const total = (db.prepare(`SELECT COUNT(*) AS n ${from}`).get(query) as { n: number }).n;
+  const w = pageWindow(total, RESULTS_PER_PAGE, requested);
+  const items = db
+    .prepare(
+      `SELECT p.id AS post_id, t.id AS thread_id, t.title AS thread_title, p.author, p.created_at,
+              snippet(posts_fts, 0, '${MARK_START}', '${MARK_END}', '…', 24) AS snippet
+       ${from} ORDER BY rank LIMIT ? OFFSET ?`,
+    )
+    .all(query, w.limit, w.offset) as SearchHit[];
+  return { items, page: w.page, pages: w.pages, total };
+};
+
+export const siteTotals = (
+  db: Db,
+): { readonly members: number; readonly threads: number; readonly posts: number } =>
+  db
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM users) AS members,
+              (SELECT COUNT(*) FROM threads WHERE deleted_at IS NULL) AS threads,
+              (SELECT COUNT(*) FROM posts WHERE deleted_at IS NULL) AS posts`,
+    )
+    .get() as { members: number; threads: number; posts: number };

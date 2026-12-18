@@ -1,0 +1,562 @@
+import { type Html, html, raw } from '../html.ts';
+import type {
+  Forum,
+  ForumSummary,
+  ModLogEntry,
+  Page,
+  Post,
+  PostWithAuthor,
+  ReportView,
+  SearchHit,
+  Thread,
+  ThreadWithForum,
+  User,
+} from '../model.ts';
+import { ROLES } from '../model.ts';
+import { canBan, canChangeRole, canDeletePost, canEditPost, canReport, isModerator } from '../permissions.ts';
+import { POSTS_PER_PAGE, SNIPPET_MARKS } from '../repo.ts';
+import { formError, pagination, plural, postBody, roleBadge, time } from './components.ts';
+import { type Context, csrfField, type PageSpec } from './layout.ts';
+
+// Forum index
+
+export const indexPage = (
+  forums: readonly ForumSummary[],
+  totals: { readonly members: number; readonly threads: number; readonly posts: number },
+  ctx: Context,
+): PageSpec => {
+  const categories = [...new Set(forums.map((f) => f.category))];
+  const table = (category: string, i: number): Html => html`
+<section class="block" aria-labelledby="cat-${i}">
+  <h2 class="blockhead" id="cat-${i}">${category}</h2>
+  <table>
+    <thead><tr><th scope="col">Forum</th><th scope="col" class="num">Threads</th><th scope="col" class="num">Posts</th><th scope="col" class="hide-narrow">Last post</th></tr></thead>
+    <tbody>
+    ${forums
+      .filter((f) => f.category === category)
+      .map(
+        (f, j) => html`<tr class="${j % 2 === 0 ? 'alt1' : 'alt2'}">
+      <td><span class="forum-icon" aria-hidden="true">${f.is_archive ? '📜' : '💬'}</span>
+        <a class="forum-name" href="/forum/${f.id}">${f.name}</a>
+        <div class="forum-desc">${f.description}</div></td>
+      <td class="num">${f.thread_count.toLocaleString('en-GB')}</td>
+      <td class="num">${f.post_count.toLocaleString('en-GB')}</td>
+      <td class="thread-meta hide-narrow">${time(f.last_post_at)}</td>
+    </tr>`,
+      )}
+    </tbody>
+  </table>
+</section>`;
+  return {
+    title: 'Forums',
+    nav: 'forums',
+    body: html`<h1 class="visually-hidden">Hexus Archive forums</h1>
+${categories.map(table)}
+<p class="summary">${plural(totals.members, 'member')} · ${plural(totals.threads, 'thread')} · ${plural(totals.posts, 'post')}
+${ctx.user ? '' : html` · <a href="/register">Register to post</a>`}</p>`,
+  };
+};
+
+// Thread list
+
+export const forumPage = (forum: Forum, threads: Page<Thread>, canStart: boolean): PageSpec => ({
+  title: threads.page > 1 ? `${forum.name} (page ${threads.page})` : forum.name,
+  nav: 'forums',
+  crumbs: [{ label: forum.name }],
+  body: html`
+<section class="block" aria-labelledby="forum-title">
+  <div class="blockhead">
+    <h1 id="forum-title" class="blockhead-title">${forum.name}</h1>
+    ${canStart ? html`<a class="btn-new" href="/forum/${forum.id}/new-thread">New thread</a>` : ''}
+  </div>
+  ${forum.description ? html`<p class="notice">${forum.description}</p>` : ''}
+  ${forum.is_archive ? html`<p class="notice">Recovered from the original Hexus.net forums. Read-only.</p>` : ''}
+  <table>
+    <thead><tr><th scope="col">Thread</th><th scope="col" class="num">Replies</th><th scope="col" class="hide-narrow">Last post</th></tr></thead>
+    <tbody>
+    ${
+      threads.items.length === 0
+        ? html`<tr><td colspan="3" class="empty">No threads yet.</td></tr>`
+        : threads.items.map(
+            (t, i) => html`<tr class="${i % 2 === 0 ? 'alt1' : 'alt2'}">
+      <td>
+        ${t.is_sticky ? html`<span class="badge badge-sticky">Sticky</span>` : ''}
+        ${t.is_locked ? html`<span class="badge badge-archived">Locked</span>` : ''}
+        <a class="thread-title" href="/thread/${t.id}">${t.title}</a>
+        <div class="thread-meta">Started by ${t.author}, ${time(t.created_at)}</div>
+      </td>
+      <td class="num">${t.reply_count.toLocaleString('en-GB')}</td>
+      <td class="thread-meta hide-narrow">${time(t.last_post_at)}</td>
+    </tr>`,
+          )
+    }
+    </tbody>
+  </table>
+</section>
+${pagination(`/forum/${forum.id}`, threads.page, threads.pages, 'Thread pages')}`,
+});
+
+// Thread view
+
+const postActions = (ctx: Context, post: PostWithAuthor, thread: Thread, isFirst: boolean): Html => {
+  const edit = canEditPost(ctx.user, post, thread);
+  const del = canDeletePost(ctx.user, post, thread) && !isFirst;
+  const report = canReport(ctx.user, post);
+  if (!edit && !del && !report) return html``;
+  return html`<div class="post-actions">
+    ${edit ? html`<a class="btn-small" href="/post/${post.id}/edit">Edit<span class="visually-hidden"> post ${post.id}</span></a>` : ''}
+    ${del ? html`<form class="inline-form" method="post" action="/post/${post.id}/delete">${csrfField(ctx)}<button class="btn-small btn-danger" type="submit">Delete<span class="visually-hidden"> post ${post.id}</span></button></form>` : ''}
+    ${
+      report
+        ? html`<details class="report"><summary>Report<span class="visually-hidden"> post ${post.id}</span></summary>
+      <form method="post" action="/post/${post.id}/report">${csrfField(ctx)}
+        <label for="reason-${post.id}">Why should a moderator look at this?</label>
+        <input id="reason-${post.id}" type="text" name="reason" maxlength="500" required>
+        <button class="btn-small" type="submit">Send report</button>
+      </form></details>`
+        : ''
+    }
+  </div>`;
+};
+
+const modTools = (ctx: Context, thread: ThreadWithForum, forums: readonly Forum[]): Html =>
+  isModerator(ctx.user)
+    ? html`<div class="mod-tools" role="group" aria-label="Moderator tools">
+  <form class="inline-form" method="post" action="/thread/${thread.id}/${thread.is_locked ? 'unlock' : 'lock'}">${csrfField(ctx)}
+    <button class="btn-small" type="submit">${thread.is_locked ? 'Unlock' : 'Lock'} thread</button></form>
+  <form class="inline-form" method="post" action="/thread/${thread.id}/${thread.is_sticky ? 'unsticky' : 'sticky'}">${csrfField(ctx)}
+    <button class="btn-small" type="submit">${thread.is_sticky ? 'Unpin' : 'Pin'} thread</button></form>
+  <form class="inline-form" method="post" action="/thread/${thread.id}/move">${csrfField(ctx)}
+    <label for="move-to" class="visually-hidden">Move thread to</label>
+    <select id="move-to" name="forum_id">${forums.map(
+      (f) =>
+        html`<option value="${f.id}"${f.id === thread.forum_id ? raw(' selected') : ''}>${f.name}</option>`,
+    )}</select>
+    <button class="btn-small" type="submit">Move</button></form>
+  <form class="inline-form" method="post" action="/thread/${thread.id}/delete">${csrfField(ctx)}
+    <button class="btn-small btn-danger" type="submit">Delete thread</button></form>
+</div>`
+    : html``;
+
+export const threadPage = (
+  ctx: Context,
+  thread: ThreadWithForum,
+  posts: Page<PostWithAuthor>,
+  firstPostId: number | null,
+  replyAllowed: boolean,
+  forums: readonly Forum[],
+): PageSpec => {
+  const startIndex = (posts.page - 1) * POSTS_PER_PAGE;
+  const notice = thread.is_archived
+    ? html`<p class="notice">This thread was recovered from the original Hexus.net forums and is read-only.</p>`
+    : thread.is_locked
+      ? html`<p class="notice">This thread is locked.</p>`
+      : !ctx.user
+        ? html`<p class="notice"><a href="/login?next=/thread/${thread.id}">Log in</a> or <a href="/register">register</a> to reply.</p>`
+        : html``;
+  return {
+    title: posts.page > 1 ? `${thread.title} (page ${posts.page})` : thread.title,
+    nav: 'forums',
+    crumbs: [{ label: thread.forum_name, href: `/forum/${thread.forum_id}` }, { label: thread.title }],
+    body: html`
+<section class="block" aria-labelledby="thread-title">
+  <div class="blockhead">
+    <h1 id="thread-title" class="blockhead-title">${thread.title}</h1>
+    <span class="sub">${thread.forum_name} · ${plural(posts.total, 'post')}</span>
+  </div>
+  ${posts.items.map(
+    (p, i) => html`
+  <article class="postbit ${i % 2 === 0 ? 'alt1' : 'alt2'}" id="post-${p.id}" aria-labelledby="post-${p.id}-author">
+    <div class="userinfo">
+      <div class="avatar-ph" aria-hidden="true">👤</div>
+      <div>
+        ${
+          p.user_id
+            ? html`<a class="username" id="post-${p.id}-author" href="/member/${p.user_id}">${p.author}</a>`
+            : html`<span class="username" id="post-${p.id}-author">${p.author}</span>`
+        }
+        ${roleBadge(p.author_role, p.is_archived === 1)}
+        ${p.author_post_count !== null ? html`<div class="post-count-sm">${plural(p.author_post_count, 'post')}</div>` : ''}
+      </div>
+    </div>
+    <div class="postbody">
+      <div class="posthead">
+        <span>${time(p.created_at)}</span>
+        <a href="/post/${p.id}" aria-label="Link to post ${startIndex + i + 1}">#${startIndex + i + 1}</a>
+      </div>
+      <div class="postcontent">${postBody(p.body)}</div>
+      ${p.edited_at ? html`<p class="edited">Edited ${time(p.edited_at)}</p>` : ''}
+      ${postActions(ctx, p, thread, p.id === firstPostId)}
+    </div>
+  </article>`,
+  )}
+  ${modTools(ctx, thread, forums)}
+</section>
+${pagination(`/thread/${thread.id}`, posts.page, posts.pages, 'Post pages')}
+${notice}
+${
+  replyAllowed
+    ? html`<section class="block" aria-labelledby="reply-title">
+  <h2 class="blockhead" id="reply-title">Post a reply</h2>
+  <form class="stack" method="post" action="/thread/${thread.id}/reply">${csrfField(ctx)}
+    <label for="reply-body">Your reply</label>
+    <textarea id="reply-body" name="body" required maxlength="20000"></textarea>
+    <button class="btn" type="submit">Post reply</button>
+  </form>
+</section>`
+    : ''
+}`,
+  };
+};
+
+// Forms
+
+export const newThreadPage = (
+  ctx: Context,
+  forum: Forum,
+  error: string | null = null,
+  values: { readonly title?: string; readonly body?: string } = {},
+): PageSpec => ({
+  title: `New thread in ${forum.name}`,
+  nav: 'forums',
+  crumbs: [{ label: forum.name, href: `/forum/${forum.id}` }, { label: 'New thread' }],
+  body: html`
+<section class="block" aria-labelledby="new-title">
+  <h1 class="blockhead" id="new-title">New thread in ${forum.name}</h1>
+  <form class="stack" method="post" action="/forum/${forum.id}/new-thread">${csrfField(ctx)}
+    ${formError(error)}
+    <label for="thread-title-input">Title</label>
+    <input id="thread-title-input" type="text" name="title" maxlength="200" required value="${values.title ?? ''}">
+    <label for="thread-body">Post</label>
+    <textarea id="thread-body" name="body" required maxlength="20000">${values.body ?? ''}</textarea>
+    <button class="btn" type="submit">Post thread</button>
+  </form>
+</section>`,
+});
+
+export const editPostPage = (
+  ctx: Context,
+  post: Post,
+  thread: Thread,
+  error: string | null = null,
+): PageSpec => ({
+  title: 'Edit post',
+  nav: 'forums',
+  crumbs: [{ label: thread.title, href: `/thread/${thread.id}` }, { label: 'Edit post' }],
+  body: html`
+<section class="block" aria-labelledby="edit-title">
+  <h1 class="blockhead" id="edit-title">Edit post by ${post.author}</h1>
+  <form class="stack" method="post" action="/post/${post.id}/edit">${csrfField(ctx)}
+    ${formError(error)}
+    <label for="edit-body">Post</label>
+    <textarea id="edit-body" name="body" required maxlength="20000">${post.body}</textarea>
+    <button class="btn" type="submit">Save changes</button>
+    <a class="btn-small" href="/post/${post.id}">Cancel</a>
+  </form>
+</section>`,
+});
+
+export const registerPage = (
+  ctx: Context,
+  error: string | null = null,
+  values: { readonly username?: string; readonly email?: string } = {},
+): PageSpec => ({
+  title: 'Register',
+  nav: 'register',
+  crumbs: [{ label: 'Register' }],
+  body: html`
+<div class="authform">
+  <h1>Register an account</h1>
+  <p>Were you on the original Hexus.net forums? You are welcome to register with your old username.</p>
+  <form method="post" action="/register" novalidate>${csrfField(ctx)}
+    ${formError(error)}
+    <div class="honeypot" aria-hidden="true"><label for="website">Leave this empty</label><input id="website" type="text" name="website" tabindex="-1" autocomplete="off"></div>
+    <label for="reg-username">Username</label>
+    <input id="reg-username" type="text" name="username" maxlength="30" required autocomplete="username" aria-describedby="reg-username-hint" value="${values.username ?? ''}">
+    <p class="hint" id="reg-username-hint">2 to 30 letters, numbers, spaces, hyphens or underscores.</p>
+    <label for="reg-email">Email</label>
+    <input id="reg-email" type="email" name="email" required autocomplete="email" aria-describedby="reg-email-hint" value="${values.email ?? ''}">
+    <p class="hint" id="reg-email-hint">Never shown to other members.</p>
+    <label for="reg-password">Password</label>
+    <input id="reg-password" type="password" name="password" minlength="10" required autocomplete="new-password" aria-describedby="reg-password-hint">
+    <p class="hint" id="reg-password-hint">At least 10 characters.</p>
+    <label for="reg-confirm">Confirm password</label>
+    <input id="reg-confirm" type="password" name="confirm" minlength="10" required autocomplete="new-password">
+    <button class="btn" type="submit">Register</button>
+  </form>
+  <p>Already registered? <a href="/login">Log in</a></p>
+</div>`,
+});
+
+export const loginPage = (
+  ctx: Context,
+  error: string | null = null,
+  next = '/',
+  username = '',
+): PageSpec => ({
+  title: 'Log in',
+  nav: 'login',
+  crumbs: [{ label: 'Log in' }],
+  body: html`
+<div class="authform">
+  <h1>Log in</h1>
+  <form method="post" action="/login">${csrfField(ctx)}
+    ${formError(error)}
+    <input type="hidden" name="next" value="${next}">
+    <label for="login-username">Username</label>
+    <input id="login-username" type="text" name="username" required autocomplete="username" value="${username}">
+    <label for="login-password">Password</label>
+    <input id="login-password" type="password" name="password" required autocomplete="current-password">
+    <button class="btn" type="submit">Log in</button>
+  </form>
+  <p>No account yet? <a href="/register">Register</a></p>
+  <p>Forgotten your password? Ask an administrator in <a href="/forum/5">Site Feedback</a> to reset it.</p>
+</div>`,
+});
+
+// Members
+
+export const membersPage = (members: Page<User>): PageSpec => ({
+  title: 'Members',
+  nav: 'members',
+  crumbs: [{ label: 'Members' }],
+  body: html`
+<section class="block" aria-labelledby="members-title">
+  <h1 class="blockhead" id="members-title">Members (${members.total.toLocaleString('en-GB')})</h1>
+  <table>
+    <thead><tr><th scope="col">Username</th><th scope="col">Role</th><th scope="col">Joined</th><th scope="col" class="num">Posts</th></tr></thead>
+    <tbody>
+    ${
+      members.items.length === 0
+        ? html`<tr><td colspan="4" class="empty">No members yet.</td></tr>`
+        : members.items.map(
+            (u, i) => html`<tr class="${i % 2 === 0 ? 'alt1' : 'alt2'}">
+      <td><a href="/member/${u.id}">${u.username}</a></td>
+      <td>${roleBadge(u.role, false)}</td>
+      <td>${time(u.joined_at)}</td>
+      <td class="num">${u.post_count.toLocaleString('en-GB')}</td>
+    </tr>`,
+          )
+    }
+    </tbody>
+  </table>
+</section>
+${pagination('/members', members.page, members.pages, 'Member pages')}`,
+});
+
+export const memberPage = (ctx: Context, member: User): PageSpec => ({
+  title: member.username,
+  nav: 'members',
+  crumbs: [{ label: 'Members', href: '/members' }, { label: member.username }],
+  body: html`
+<section class="block" aria-labelledby="member-title">
+  <h1 class="blockhead" id="member-title">${member.username}</h1>
+  <dl class="profile">
+    <dt>Role</dt><dd>${roleBadge(member.role, false)}</dd>
+    <dt>Joined</dt><dd>${time(member.joined_at)}</dd>
+    <dt>Posts</dt><dd>${member.post_count.toLocaleString('en-GB')}</dd>
+    ${member.banned_at ? html`<dt>Status</dt><dd>Banned ${time(member.banned_at)}</dd>` : ''}
+  </dl>
+  ${
+    canBan(ctx.user, member)
+      ? html`<div class="mod-tools">${
+          member.banned_at
+            ? html`<form method="post" action="/admin/user/${member.id}/unban">${csrfField(ctx)}<button class="btn-small" type="submit">Lift ban</button></form>`
+            : html`<form method="post" action="/admin/user/${member.id}/ban">${csrfField(ctx)}
+              <label for="ban-reason">Ban reason</label>
+              <input id="ban-reason" type="text" name="reason" maxlength="300" required>
+              <button class="btn-small btn-danger" type="submit">Ban member</button></form>`
+        }</div>`
+      : ''
+  }
+</section>`,
+});
+
+// Search
+
+const highlight = (snippet: string): Html =>
+  html`${snippet.split(SNIPPET_MARKS.start).map((part, i) => {
+    if (i === 0) return part;
+    const [hit = '', rest = ''] = part.split(SNIPPET_MARKS.end);
+    return html`<mark>${hit}</mark>${rest}`;
+  })}`;
+
+export const searchPage = (q: string, results: Page<SearchHit>): PageSpec => ({
+  title: q ? `Search: ${q}` : 'Search',
+  nav: 'search',
+  search: q,
+  crumbs: [{ label: 'Search' }],
+  body: html`
+<section class="block" aria-labelledby="search-title">
+  <h1 class="blockhead" id="search-title">Search</h1>
+  <div class="search-bar">
+    <form method="get" action="/search" role="search" aria-label="Search all posts">
+      <label for="search-q" class="visually-hidden">Search threads and posts</label>
+      <input id="search-q" type="search" name="q" value="${q}" placeholder="Search threads and posts…">
+      <button class="btn" type="submit">Search</button>
+    </form>
+  </div>
+  ${q ? html`<p class="notice" role="status">${plural(results.total, 'result')} for “${q}”</p>` : ''}
+  ${
+    results.items.length > 0
+      ? html`<ol class="results">${results.items.map(
+          (r) => html`<li class="postbit alt2"><div class="postbody">
+        <a class="thread-title" href="/post/${r.post_id}">${r.thread_title}</a>
+        <div class="thread-meta">${r.author}, ${time(r.created_at)}</div>
+        <p>${highlight(r.snippet)}</p></div></li>`,
+        )}</ol>`
+      : ''
+  }
+</section>
+${q ? pagination(`/search?q=${encodeURIComponent(q)}`, results.page, results.pages, 'Result pages') : ''}`,
+});
+
+// Moderation
+
+export const modPage = (
+  ctx: Context,
+  reports: readonly ReportView[],
+  log: readonly ModLogEntry[],
+): PageSpec => ({
+  title: 'Moderation',
+  nav: 'moderation',
+  crumbs: [{ label: 'Moderation' }],
+  body: html`
+<section class="block" aria-labelledby="reports-title">
+  <h1 class="blockhead" id="reports-title">Open reports (${reports.length})</h1>
+  <table>
+    <thead><tr><th scope="col">Post</th><th scope="col">Reason</th><th scope="col">Reported</th><th scope="col">Action</th></tr></thead>
+    <tbody>
+    ${
+      reports.length === 0
+        ? html`<tr><td colspan="4" class="empty">Nothing to review.</td></tr>`
+        : reports.map(
+            (r, i) => html`<tr class="${i % 2 === 0 ? 'alt1' : 'alt2'}">
+      <td><a href="/post/${r.post_id}">${r.thread_title}</a><div class="thread-meta">by ${r.post_author}: ${r.post_body.slice(0, 160)}</div></td>
+      <td>${r.reason}</td>
+      <td>${r.reporter}, ${time(r.created_at)}</td>
+      <td><form method="post" action="/mod/report/${r.id}/resolve">${csrfField(ctx)}<button class="btn-small" type="submit">Mark resolved</button></form></td>
+    </tr>`,
+          )
+    }
+    </tbody>
+  </table>
+</section>
+<section class="block" aria-labelledby="log-title">
+  <h2 class="blockhead" id="log-title">Moderation log</h2>
+  <table>
+    <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">Detail</th></tr></thead>
+    <tbody>
+    ${
+      log.length === 0
+        ? html`<tr><td colspan="4" class="empty">No actions yet.</td></tr>`
+        : log.map(
+            (e, i) => html`<tr class="${i % 2 === 0 ? 'alt1' : 'alt2'}">
+      <td>${time(e.created_at)}</td><td>${e.actor ?? 'system'}</td>
+      <td>${e.action} ${e.target_type} ${e.target_id}</td><td>${e.detail}</td>
+    </tr>`,
+          )
+    }
+    </tbody>
+  </table>
+</section>`,
+});
+
+// Admin
+
+export const adminPage = (ctx: Context, members: Page<User>, forums: readonly Forum[]): PageSpec => ({
+  title: 'Admin',
+  nav: 'admin',
+  crumbs: [{ label: 'Admin' }],
+  body: html`
+<section class="block" aria-labelledby="users-title">
+  <h1 class="blockhead" id="users-title">Members and roles</h1>
+  <table>
+    <thead><tr><th scope="col">Username</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col">Two-factor</th><th scope="col">Status</th></tr></thead>
+    <tbody>
+    ${members.items.map(
+      (u, i) => html`<tr class="admin-row ${i % 2 === 0 ? 'alt1' : 'alt2'}">
+      <td><a href="/member/${u.id}">${u.username}</a></td>
+      <td>${u.email}</td>
+      <td>${
+        canChangeRole(ctx.user, u)
+          ? html`<form method="post" action="/admin/user/${u.id}/role">${csrfField(ctx)}
+          <label for="role-${u.id}" class="visually-hidden">Role for ${u.username}</label>
+          <select id="role-${u.id}" name="role">${ROLES.map(
+            (r) => html`<option value="${r}"${r === u.role ? raw(' selected') : ''}>${r}</option>`,
+          )}</select>
+          <button class="btn-small" type="submit">Save<span class="visually-hidden"> role for ${u.username}</span></button></form>`
+          : u.role
+      }</td>
+      <td>${
+        u.totp_enabled_at === null
+          ? 'Off'
+          : canChangeRole(ctx.user, u)
+            ? html`On <form class="inline-form" method="post" action="/admin/user/${u.id}/reset-2fa">${csrfField(ctx)}
+          <button class="btn-small" type="submit">Reset<span class="visually-hidden"> two-factor for ${u.username}</span></button></form>`
+            : 'On'
+      }</td>
+      <td>${u.banned_at ? html`Banned: ${u.ban_reason ?? ''}` : 'Active'}</td>
+    </tr>`,
+    )}
+    </tbody>
+  </table>
+</section>
+${pagination('/admin', members.page, members.pages, 'Member pages')}
+<section class="block" aria-labelledby="forums-title">
+  <h2 class="blockhead" id="forums-title">Boards</h2>
+  <table>
+    <thead><tr><th scope="col">Board</th><th scope="col">Edit</th></tr></thead>
+    <tbody>
+    ${forums.map(
+      (f, i) => html`<tr class="admin-row ${i % 2 === 0 ? 'alt1' : 'alt2'}">
+      <td><a href="/forum/${f.id}">${f.name}</a>${f.is_archive ? ' (archive)' : ''}</td>
+      <td><form method="post" action="/admin/forum/${f.id}">${csrfField(ctx)}
+        <label for="fc-${f.id}">Category</label><input id="fc-${f.id}" type="text" name="category" value="${f.category}" required>
+        <label for="fn-${f.id}">Name</label><input id="fn-${f.id}" type="text" name="name" value="${f.name}" required>
+        <label for="fd-${f.id}">Description</label><input id="fd-${f.id}" type="text" name="description" value="${f.description}">
+        <label for="fs-${f.id}">Order</label><input id="fs-${f.id}" type="text" inputmode="numeric" name="sort_order" value="${f.sort_order}">
+        <button class="btn-small" type="submit">Save<span class="visually-hidden"> ${f.name}</span></button></form></td>
+    </tr>`,
+    )}
+    </tbody>
+  </table>
+  <form class="stack" method="post" action="/admin/forum">${csrfField(ctx)}
+    <h3>Add a board</h3>
+    <label for="new-category">Category</label><input id="new-category" type="text" name="category" value="Community" required>
+    <label for="new-name">Name</label><input id="new-name" type="text" name="name" required>
+    <label for="new-description">Description</label><input id="new-description" type="text" name="description">
+    <label for="new-order">Order</label><input id="new-order" type="text" inputmode="numeric" name="sort_order" value="10">
+    <button class="btn" type="submit">Add board</button>
+  </form>
+</section>`,
+});
+
+// Static pages
+
+export const aboutPage = (): PageSpec => ({
+  title: 'About',
+  crumbs: [{ label: 'About' }],
+  body: html`
+<section class="block" aria-labelledby="about-title">
+  <h1 class="blockhead" id="about-title">About Hexus Archive @ MilesBurton.com</h1>
+  <div class="postbody">
+    <p>A place for former members of the Hexus.net forums to meet again and carry on the conversation.</p>
+    <p>Boards marked as archive hold threads recovered from public copies in the Internet Archive's Wayback Machine.
+      They are shown under their original usernames and are read-only.</p>
+    <h2>Removal requests</h2>
+    <p>If one of the recovered posts is yours and you would like it removed, register and report the post, or post in
+      <a href="/forum/5">Site Feedback</a>. A moderator will remove it.</p>
+    <p>This site is not affiliated with Hexus or its former owners.</p>
+  </div>
+</section>`,
+});
+
+export const errorPage = (status: number, message: string): PageSpec => ({
+  title: status === 404 ? 'Page not found' : 'Something went wrong',
+  body: html`
+<section class="block" aria-labelledby="error-title">
+  <h1 class="blockhead" id="error-title">${status === 404 ? 'Page not found' : status === 403 ? 'Not allowed' : 'Something went wrong'}</h1>
+  <div class="postbody"><p>${message}</p><p><a href="/">Back to the forums</a></p></div>
+</section>`,
+});

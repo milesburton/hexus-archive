@@ -1,0 +1,154 @@
+import Database from 'better-sqlite3';
+
+export type Db = Database.Database;
+
+const MIGRATIONS: readonly string[] = [
+  `
+  CREATE TABLE users (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    username      TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    email         TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT    NOT NULL,
+    role          TEXT    NOT NULL DEFAULT 'member' CHECK (role IN ('member', 'moderator', 'admin')),
+    joined_at     INTEGER NOT NULL,
+    post_count    INTEGER NOT NULL DEFAULT 0,
+    banned_at     INTEGER,
+    ban_reason    TEXT
+  );
+
+  CREATE TABLE forums (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    category    TEXT    NOT NULL DEFAULT 'Community',
+    name        TEXT    NOT NULL,
+    description TEXT    NOT NULL DEFAULT '',
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    is_archive  INTEGER NOT NULL DEFAULT 0,
+    legacy_id   INTEGER UNIQUE
+  );
+
+  CREATE TABLE threads (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    forum_id     INTEGER NOT NULL REFERENCES forums(id),
+    title        TEXT    NOT NULL,
+    user_id      INTEGER REFERENCES users(id),
+    author       TEXT    NOT NULL,
+    created_at   INTEGER NOT NULL,
+    last_post_at INTEGER NOT NULL,
+    reply_count  INTEGER NOT NULL DEFAULT 0,
+    is_archived  INTEGER NOT NULL DEFAULT 0,
+    is_sticky    INTEGER NOT NULL DEFAULT 0,
+    is_locked    INTEGER NOT NULL DEFAULT 0,
+    deleted_at   INTEGER,
+    legacy_id    INTEGER UNIQUE,
+    source_url   TEXT
+  );
+
+  CREATE TABLE posts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id   INTEGER NOT NULL REFERENCES threads(id),
+    user_id     INTEGER REFERENCES users(id),
+    author      TEXT    NOT NULL,
+    body        TEXT    NOT NULL,
+    created_at  INTEGER NOT NULL,
+    edited_at   INTEGER,
+    edited_by   INTEGER REFERENCES users(id),
+    is_archived INTEGER NOT NULL DEFAULT 0,
+    deleted_at  INTEGER,
+    legacy_id   INTEGER UNIQUE
+  );
+
+  CREATE TABLE sessions (
+    id         TEXT    PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE reports (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id     INTEGER NOT NULL REFERENCES posts(id),
+    reporter_id INTEGER NOT NULL REFERENCES users(id),
+    reason      TEXT    NOT NULL,
+    created_at  INTEGER NOT NULL,
+    resolved_at INTEGER,
+    resolved_by INTEGER REFERENCES users(id)
+  );
+
+  CREATE TABLE mod_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_id    INTEGER REFERENCES users(id),
+    action      TEXT    NOT NULL,
+    target_type TEXT    NOT NULL,
+    target_id   INTEGER NOT NULL,
+    detail      TEXT    NOT NULL DEFAULT '',
+    created_at  INTEGER NOT NULL
+  );
+
+  CREATE INDEX idx_threads_forum ON threads(forum_id, is_sticky DESC, last_post_at DESC);
+  CREATE INDEX idx_posts_thread  ON posts(thread_id, created_at, id);
+  CREATE INDEX idx_reports_open  ON reports(resolved_at, created_at);
+
+  CREATE VIRTUAL TABLE posts_fts USING fts5(body, content='posts', content_rowid='id');
+  CREATE TRIGGER posts_ai AFTER INSERT ON posts BEGIN
+    INSERT INTO posts_fts(rowid, body) VALUES (new.id, new.body);
+  END;
+  CREATE TRIGGER posts_ad AFTER DELETE ON posts BEGIN
+    INSERT INTO posts_fts(posts_fts, rowid, body) VALUES ('delete', old.id, old.body);
+  END;
+  CREATE TRIGGER posts_au AFTER UPDATE OF body ON posts BEGIN
+    INSERT INTO posts_fts(posts_fts, rowid, body) VALUES ('delete', old.id, old.body);
+    INSERT INTO posts_fts(rowid, body) VALUES (new.id, new.body);
+  END;
+
+  INSERT INTO forums (category, name, description, sort_order) VALUES
+    ('Community', 'General Discussion', 'General chat about anything and everything', 1),
+    ('Community', 'Tech Talk', 'CPUs, GPUs, motherboards, memory and more', 2),
+    ('Community', 'Gaming', 'PC and console gaming discussion', 3),
+    ('Community', 'Deals & Buying Advice', 'Bargains, recommendations and price checks', 4),
+    ('Community', 'Site Feedback', 'Suggestions and problems with this site', 5);
+  `,
+  `
+  ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN totp_secret TEXT;
+  ALTER TABLE users ADD COLUMN totp_pending_secret TEXT;
+  ALTER TABLE users ADD COLUMN totp_enabled_at INTEGER;
+  ALTER TABLE users ADD COLUMN totp_last_step INTEGER;
+
+  CREATE TABLE recovery_codes (
+    user_id   INTEGER NOT NULL REFERENCES users(id),
+    code_hash TEXT    NOT NULL,
+    used_at   INTEGER,
+    PRIMARY KEY (user_id, code_hash)
+  );
+
+  CREATE TABLE login_challenges (
+    id         TEXT    PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    next       TEXT    NOT NULL,
+    expires_at INTEGER NOT NULL,
+    attempts   INTEGER NOT NULL DEFAULT 0
+  );
+  `,
+];
+
+export const migrate = (db: Db): number => {
+  const current = Number(db.pragma('user_version', { simple: true }));
+  MIGRATIONS.slice(current).forEach((sql, i) => {
+    db.transaction(() => {
+      db.exec(sql);
+      db.pragma(`user_version = ${current + i + 1}`);
+    })();
+  });
+  return MIGRATIONS.length;
+};
+
+export const openDb = (file: string): Db => {
+  const db = new Database(file);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  db.pragma('busy_timeout = 5000');
+  migrate(db);
+  return db;
+};
+
+export const now = (): number => Math.floor(Date.now() / 1000);

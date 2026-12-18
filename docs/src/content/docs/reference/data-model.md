@@ -1,0 +1,23 @@
+---
+title: Data model
+description: The SQLite tables and what they hold.
+---
+
+One SQLite database (`data/forum.db`, WAL mode, foreign keys on). Times are Unix seconds.
+Migrations live in `src/db.ts` and run on start; `PRAGMA user_version` records which have run.
+
+| Table | Holds | Notes |
+| --- | --- | --- |
+| `users` | Members | `role` is `member`, `moderator` or `admin`. Usernames and emails are unique, case-insensitively. `banned_at` and `ban_reason` are set by bans. `must_change_password` holds a member on the password page. `totp_secret` (base32), `totp_enabled_at` and `totp_last_step` (the last code used, to stop replays) are two-factor; `totp_pending_secret` is the key shown during setup. |
+| `forums` | Boards | `category` groups boards on the front page. `is_archive` boards are read-only. `legacy_id` is the original Hexus board number for imported boards. |
+| `threads` | Threads | `author` is a copy of the starter's name (recovered threads have no `user_id`). `is_sticky`, `is_locked`, `is_archived`, `deleted_at`. `legacy_id` and `source_url` point back to the Wayback copy. |
+| `posts` | Posts | Plain text, shown with line breaks kept. `edited_at` and `edited_by` record edits. `legacy_id` is the original Hexus post number. |
+| `posts_fts` | Search index | FTS5 table kept in step with `posts` by triggers. |
+| `sessions` | Log-ins | Random 256-bit id in the `hx_sid` cookie; 30 days. Removed on log-out, ban, password change and two-factor reset. |
+| `login_challenges` | Half-finished two-factor log-ins | Random id in the `hx_2fa` cookie; 5 minutes, 5 attempts. Deleted when the code is accepted. |
+| `recovery_codes` | Two-factor recovery codes | SHA-256 of each code; `used_at` set when spent. |
+| `reports` | Reported posts | Open until a moderator resolves them. |
+| `mod_log` | Staff actions | Who did what to which thread, post, member or board. |
+
+Counts (`threads.reply_count`, `users.post_count`) are kept up to date as posts are added and
+deleted, so pages do not count rows on every request.

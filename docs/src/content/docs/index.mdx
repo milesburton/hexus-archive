@@ -1,0 +1,37 @@
+---
+title: Hexus Archive @ MilesBurton.com
+description: A community forum for former Hexus.net members, with threads recovered from the Wayback Machine.
+---
+
+Hexus Archive is a forum for people who used the Hexus.net forums, which closed in 2024. It looks
+like the original vBulletin board, lets former members register and talk again, and shows threads
+recovered from public copies in the Internet Archive.
+
+- Live site: [hexusarchive.milesburton.com](https://hexusarchive.milesburton.com)
+- Not affiliated with Hexus or its former owners.
+
+## What it does
+
+| Area | What people can do |
+| --- | --- |
+| Visitors | Read every board and thread, search posts, see members |
+| Members | Register, start threads, reply, edit and delete their own posts, report posts |
+| Moderators | Everything members can, plus edit or delete any post, pin, lock, move and delete threads, ban members, work through reports |
+| Administrators | Everything moderators can, plus change roles, ban moderators, add and edit boards |
+
+Recovered posts sit in read-only archive boards under their original usernames. Anyone who wrote one
+can ask for it to be removed (see [Moderating](/guides/moderation/#removal-requests)).
+
+## How it is built
+
+TypeScript on Node.js 22, Express 5 and SQLite with full-text search. Pages are rendered on the
+server and work without JavaScript. See [Architecture](/reference/architecture/).
+
+## Where things are
+
+| Thing | Location |
+| --- | --- |
+| Code | `hexus-archive/` (this repository) |
+| Server | A Linux host, port 3005, systemd service `hexusarchive` ([Deploy and operate](/guides/deployment/)) |
+| Database | `data/forum.db` in the app folder on the server |
+| Public route | Cloudflare Tunnel to the server |

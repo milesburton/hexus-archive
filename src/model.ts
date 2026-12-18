@@ -1,0 +1,116 @@
+export const ROLES = ['member', 'moderator', 'admin'] as const;
+export type Role = (typeof ROLES)[number];
+
+export const isRole = (value: unknown): value is Role => ROLES.includes(value as Role);
+
+export type User = {
+  readonly id: number;
+  readonly username: string;
+  readonly email: string;
+  readonly role: Role;
+  readonly joined_at: number;
+  readonly post_count: number;
+  readonly banned_at: number | null;
+  readonly ban_reason: string | null;
+  readonly must_change_password: number;
+  readonly totp_enabled_at: number | null;
+};
+
+export type Forum = {
+  readonly id: number;
+  readonly category: string;
+  readonly name: string;
+  readonly description: string;
+  readonly sort_order: number;
+  readonly is_archive: number;
+  readonly legacy_id: number | null;
+};
+
+export type ForumSummary = Forum & {
+  readonly thread_count: number;
+  readonly post_count: number;
+  readonly last_post_at: number | null;
+};
+
+export type Thread = {
+  readonly id: number;
+  readonly forum_id: number;
+  readonly title: string;
+  readonly user_id: number | null;
+  readonly author: string;
+  readonly created_at: number;
+  readonly last_post_at: number;
+  readonly reply_count: number;
+  readonly is_archived: number;
+  readonly is_sticky: number;
+  readonly is_locked: number;
+  readonly deleted_at: number | null;
+  readonly legacy_id: number | null;
+  readonly source_url: string | null;
+};
+
+export type ThreadWithForum = Thread & { readonly forum_name: string; readonly forum_is_archive: number };
+
+export type Post = {
+  readonly id: number;
+  readonly thread_id: number;
+  readonly user_id: number | null;
+  readonly author: string;
+  readonly body: string;
+  readonly created_at: number;
+  readonly edited_at: number | null;
+  readonly edited_by: number | null;
+  readonly is_archived: number;
+  readonly deleted_at: number | null;
+  readonly legacy_id: number | null;
+};
+
+export type PostWithAuthor = Post & {
+  readonly author_role: Role | null;
+  readonly author_post_count: number | null;
+  readonly author_joined_at: number | null;
+};
+
+export type Report = {
+  readonly id: number;
+  readonly post_id: number;
+  readonly reporter_id: number;
+  readonly reason: string;
+  readonly created_at: number;
+  readonly resolved_at: number | null;
+  readonly resolved_by: number | null;
+};
+
+export type ReportView = Report & {
+  readonly reporter: string;
+  readonly post_author: string;
+  readonly post_body: string;
+  readonly thread_id: number;
+  readonly thread_title: string;
+};
+
+export type ModLogEntry = {
+  readonly id: number;
+  readonly actor: string | null;
+  readonly action: string;
+  readonly target_type: string;
+  readonly target_id: number;
+  readonly detail: string;
+  readonly created_at: number;
+};
+
+export type SearchHit = {
+  readonly post_id: number;
+  readonly thread_id: number;
+  readonly thread_title: string;
+  readonly author: string;
+  readonly created_at: number;
+  readonly snippet: string;
+};
+
+export type Page<T> = {
+  readonly items: readonly T[];
+  readonly page: number;
+  readonly pages: number;
+  readonly total: number;
+};
