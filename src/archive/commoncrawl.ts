@@ -95,3 +95,103 @@ export const bestCcRecords = (rows: readonly CcRecord[]): ReadonlyMap<string, Cc
   }
   return best;
 };
+
+// Reading the published index files directly (the "zipnum" CDX), for when the index server is down.
+
+/** Hexus forum URLs sort under this SURT key in Common Crawl's index. */
+export const SURT_PREFIX = 'net,hexus,forums)/';
+
+export type RangeGet = (url: string, offset: number, length: number) => Promise<Buffer | null>;
+
+export type IndexBlock = { readonly file: string; readonly offset: number; readonly length: number };
+
+export const clusterUrl = (crawl: string): string =>
+  `${CC_DATA}/cc-index/collections/${crawl}/indexes/cluster.idx`;
+
+export const indexFileUrl = (crawl: string, file: string): string =>
+  `${CC_DATA}/cc-index/collections/${crawl}/indexes/${file}`;
+
+const keyOf = (line: string): string => line.split(' ')[0] ?? '';
+
+/** A cluster.idx line: "<surt> <timestamp>\t<cdx file>\t<offset>\t<length>\t<seq>". */
+export const parseClusterLine = (line: string): (IndexBlock & { readonly key: string }) | null => {
+  const [head, file, offset, length] = line.split('\t');
+  if (!head || !file || !offset || !length) return null;
+  return { key: keyOf(head), file, offset: Number(offset), length: Number(length) };
+};
+
+const completeLines = (chunk: Buffer, fromStart: boolean): readonly string[] => {
+  const lines = chunk.toString('utf8').split('\n');
+  lines.pop(); // possibly cut off
+  return fromStart ? lines : lines.slice(1); // first one possibly cut off
+};
+
+/**
+ * Finds the index blocks that can hold keys starting with `prefix`, using ranged reads of the
+ * sorted cluster.idx: a binary search for the last block starting before the prefix, then a short
+ * forward scan.
+ */
+export const findBlocks = async (
+  get: RangeGet,
+  url: string,
+  prefix = SURT_PREFIX,
+  probe = 8_192,
+): Promise<readonly IndexBlock[]> => {
+  let lo = 0;
+  let hi = 2 ** 33;
+  while (hi - lo > probe) {
+    const mid = Math.floor((lo + hi) / 2);
+    const chunk = await get(url, mid, probe);
+    const first = chunk && chunk.length > 0 ? completeLines(chunk, false)[0] : undefined;
+    if (first !== undefined && keyOf(first) < prefix) lo = mid;
+    else hi = mid;
+  }
+  const blocks: IndexBlock[] = [];
+  let previous: IndexBlock | null = null;
+  // The first read lands mid-line unless it starts the file; later reads start on a line.
+  let at = lo;
+  let aligned = lo === 0;
+  for (;;) {
+    const chunk = await get(url, at, probe * 8);
+    if (!chunk || chunk.length === 0) break;
+    const text = chunk.toString('utf8');
+    const lines = completeLines(chunk, aligned)
+      .map(parseClusterLine)
+      .filter((l) => l !== null);
+    for (const line of lines) {
+      if (line.key.startsWith(prefix)) {
+        if (previous && blocks.length === 0) blocks.push(previous);
+        blocks.push(line);
+      } else if (line.key > prefix) {
+        if (blocks.length === 0 && previous) blocks.push(previous);
+        return blocks;
+      }
+      previous = line;
+    }
+    if (chunk.length < probe * 8) break; // end of file
+    at += Buffer.byteLength(text.slice(0, text.lastIndexOf('\n') + 1));
+    aligned = true;
+  }
+  if (blocks.length === 0 && previous) blocks.push(previous);
+  return blocks;
+};
+
+/** Reads index blocks and keeps the Hexus thread-page records in them. */
+export const recordsInBlocks = async (
+  get: RangeGet,
+  crawl: string,
+  blocks: readonly IndexBlock[],
+): Promise<readonly CcRecord[]> => {
+  const records: CcRecord[] = [];
+  for (const block of blocks) {
+    const data = await get(indexFileUrl(crawl, block.file), block.offset, block.length);
+    if (!data) continue;
+    const lines = gunzipSync(data)
+      .toString('utf8')
+      .split('\n')
+      .filter((line) => line.startsWith(SURT_PREFIX))
+      .map((line) => line.slice(line.indexOf('{')));
+    records.push(...parseCcIndex(crawl, lines.join('\n')));
+  }
+  return records;
+};

@@ -8,7 +8,13 @@ import {
   bestCcRecords,
   type CcRecord,
   ccPageUrl,
+  clusterUrl,
+  findBlocks,
+  indexFileUrl,
   parseCcIndex,
+  parseClusterLine,
+  recordsInBlocks,
+  SURT_PREFIX,
   warcBody,
 } from '../src/archive/commoncrawl.ts';
 import { curlArgs, USER_AGENT } from '../src/archive/http.ts';
@@ -319,5 +325,59 @@ describe('finding threads in the indexes', () => {
     expect(firstPageUrl('https://x/hexus-news/6-a.html', 1)).toBe('https://x/hexus-news/6-a.html');
     expect(isStaticBoardUrl('http://forums.hexus.net:80/hexus-reviews/9-x.html')).toBe(true);
     expect(isStaticBoardUrl(THREAD_URL)).toBe(false);
+  });
+});
+
+describe("Common Crawl's published index", () => {
+  // A small sorted cluster.idx and one gzipped index block holding Hexus lines.
+  const hexusLine = (url: string) =>
+    `${SURT_PREFIX}x 20201125000000 ${JSON.stringify({ url, status: '200', filename: 'w.gz', offset: '1', length: '2', timestamp: '20201125000000' })}`;
+  const block = gzipSync(
+    Buffer.from(
+      [
+        'net,hexus)/ 1 {}',
+        hexusLine(THREAD_URL),
+        hexusLine('https://forums.hexus.net/members/x.html'),
+        hexusLine(PRINT_URL),
+      ].join('\n'),
+    ),
+  );
+  const keys = [
+    'com,a)/',
+    'com,b)/',
+    'net,a)/',
+    'net,hexus)/',
+    `${SURT_PREFIX}m`,
+    `${SURT_PREFIX}t`,
+    'net,hexus,www)/',
+    'org,z)/',
+  ];
+  const cluster = Buffer.from(
+    keys
+      .map(
+        (k, i) =>
+          `${k} 20201125000000\tcdx-0000${i}.gz\t${i === 3 ? 0 : 999}\t${i === 3 ? block.length : 1}\t${i}`,
+      )
+      .join('\n') + '\n',
+  );
+  const files: Record<string, Buffer> = { 'cluster.idx': cluster, 'cdx-00003.gz': block };
+  const get = async (url: string, offset: number, length: number) => {
+    const data = files[url.split('/').at(-1) ?? ''];
+    return data ? data.subarray(offset, offset + length) : null;
+  };
+
+  it('finds the blocks that can hold Hexus keys with a ranged binary search', async () => {
+    const blocks = await findBlocks(get, clusterUrl('C'), SURT_PREFIX, 16);
+    expect(blocks.map((b) => b.file)).toEqual(['cdx-00003.gz', 'cdx-00004.gz', 'cdx-00005.gz']);
+    expect(parseClusterLine('bad')).toBeNull();
+  });
+
+  it('reads the thread pages out of those blocks', async () => {
+    const records = await recordsInBlocks(get, 'C', [
+      { file: 'cdx-00003.gz', offset: 0, length: block.length },
+      { file: 'missing.gz', offset: 0, length: 1 },
+    ]);
+    expect(records.map((r) => r.url)).toEqual([THREAD_URL, PRINT_URL]);
+    expect(indexFileUrl('C', 'f')).toBe('https://data.commoncrawl.org/cc-index/collections/C/indexes/f');
   });
 });

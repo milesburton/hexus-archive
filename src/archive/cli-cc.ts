@@ -7,16 +7,17 @@ import {
   CC_DATA,
   CC_INDEX,
   type CcRecord,
-  ccPageCountUrl,
-  ccPageUrl,
-  parseCcIndex,
+  clusterUrl,
+  findBlocks,
+  recordsInBlocks,
   warcBody,
 } from './commoncrawl.ts';
 import { createPacer, curlGet, type Fetched, politeGet } from './http.ts';
 import { appendJsonl, archiveDir, readJsonl } from './store.ts';
 
 /**
- * Lists every Common Crawl index for forums.hexus.net thread pages, then reads each chosen page out
+ * Finds forums.hexus.net thread pages in every Common Crawl (reading the published index files with
+ * ranged requests, since the index server is often overloaded), then reads each chosen page out
  * of its WARC file. The index server is fragile, so it gets one request every
  * ARCHIVE_CC_INDEX_INTERVAL_MS (default 3 s); data reads are spaced ARCHIVE_CC_DATA_INTERVAL_MS
  * (default 0.5 s). Resumable at every step.
@@ -59,35 +60,28 @@ const crawls = (
   .reverse();
 log(`${listed.length} crawls already listed, ${crawls.length} to go`);
 
+const dataGet = async (url: string, offset: number, length: number): Promise<Buffer | null> => {
+  await dataPacer.next();
+  const res = await politeGet(url, {
+    get: (u) => curlGet(u, { timeoutSeconds: 120, range: { offset, length } }),
+    log,
+    attempts: 4,
+  });
+  return res.status === 206 || res.status === 200 ? res.body : null;
+};
+
+// The published index files are read directly: the index server is often overloaded.
 for (const crawl of crawls) {
-  const countRes = await indexGet(ccPageCountUrl(crawl));
-  const pages =
-    countRes.status === 200
-      ? ((JSON.parse(countRes.body.toString('utf8') || '{}') as { pages?: number }).pages ?? 0)
-      : -1;
-  if (pages < 0) {
-    log(`${crawl}: index unavailable (HTTP ${countRes.status}); will retry next run`);
-    continue;
-  }
-  let found = 0;
-  let complete = true;
-  for (let page = 0; page < pages; page++) {
-    const res = await indexGet(ccPageUrl(crawl, page));
-    if (res.status === 404) break; // no captures at all
-    if (res.status !== 200) {
-      complete = false;
-      log(`${crawl} page ${page}: HTTP ${res.status}; will retry next run`);
-      break;
-    }
-    const rows = parseCcIndex(crawl, res.body.toString('utf8'));
+  try {
+    const blocks = await findBlocks(dataGet, clusterUrl(crawl));
+    const rows = await recordsInBlocks(dataGet, crawl, blocks);
     for (const row of rows) await appendJsonl(recordsFile, row);
-    found += rows.length;
-  }
-  if (complete) {
     listed.push(crawl);
     writeFileSync(listedFile, JSON.stringify(listed));
+    log(`${crawl}: ${blocks.length} index blocks, ${rows.length} thread pages`);
+  } catch (err) {
+    log(`${crawl}: ${err instanceof Error ? err.message : String(err)}; will retry next run`);
   }
-  log(`${crawl}: ${pages} index pages, ${found} thread pages`);
 }
 
 type Saved = { readonly key: string; readonly file: string | null; readonly status: number };
@@ -98,18 +92,12 @@ log(`${best.size} distinct thread pages, ${pending.length} to read`);
 
 let n = 0;
 for (const [key, record] of pending) {
-  await dataPacer.next();
-  const res = await politeGet(`${CC_DATA}/${record.filename}`, {
-    get: (u) => curlGet(u, { timeoutSeconds: 120, range: { offset: record.offset, length: record.length } }),
-    log,
-  });
+  const data = await dataGet(`${CC_DATA}/${record.filename}`, record.offset, record.length);
   let body: Buffer | null = null;
-  if (res.status === 206 || res.status === 200) {
-    try {
-      body = warcBody(res.body);
-    } catch {
-      body = null;
-    }
+  try {
+    body = data ? warcBody(data) : null;
+  } catch {
+    body = null;
   }
   const file = body ? `${key.replace(/[^a-z0-9-]+/gi, '_').slice(0, 180)}.html.gz` : null;
   if (body && file) await writeFile(path.join(raw, file), gzipSync(body));
@@ -119,7 +107,7 @@ for (const [key, record] of pending) {
     timestamp: record.timestamp,
     crawl: record.crawl,
     file,
-    status: body ? 200 : res.status,
+    status: body ? 200 : 0,
     at: new Date().toISOString(),
   });
   n += 1;
