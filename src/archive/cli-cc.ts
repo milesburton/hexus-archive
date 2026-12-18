@@ -38,7 +38,7 @@ const indexGet = async (url: string): Promise<Fetched> => {
   return politeGet(url, {
     get: (u) => curlGet(u, { timeoutSeconds: 180 }),
     log,
-    attempts: 8,
+    attempts: 4,
     onRetry: (status, ms) => {
       if (status === 429 || status === 503) indexPacer.holdFor(ms);
     },
@@ -54,7 +54,9 @@ const crawls = (
 )
   .map((c) => c.id)
   .filter((id) => !listed.includes(id))
-  .sort();
+  // Newest first: the later crawls cover the vBulletin 4 years that the Wayback Machine lacks.
+  .sort()
+  .reverse();
 log(`${listed.length} crawls already listed, ${crawls.length} to go`);
 
 for (const crawl of crawls) {
