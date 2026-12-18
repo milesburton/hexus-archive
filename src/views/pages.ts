@@ -541,9 +541,14 @@ export const aboutPage = (): PageSpec => ({
 <section class="block" aria-labelledby="about-title">
   <h1 class="blockhead" id="about-title">About Hexus Archive @ MilesBurton.com</h1>
   <div class="postbody">
-    <p>A place for former members of the Hexus.net forums to meet again and carry on the conversation.</p>
-    <p>Boards marked as archive hold threads recovered from public copies in the Internet Archive's Wayback Machine.
-      They are shown under their original usernames and are read-only.</p>
+    <p>A place for former members of the Hexus.net forums to meet again and carry on the conversation. The Hexus
+      forums closed to new posts in early 2025; Hexus keeps a read-only copy of its news and reviews boards at
+      <a href="https://forums.hexus.net/">forums.hexus.net</a>.</p>
+    <p>Boards marked as archive hold threads recovered from public copies: the Internet Archive's Wayback Machine,
+      <a href="https://commoncrawl.org/">Common Crawl</a>, and the read-only copy Hexus left online. They are
+      read-only and shown under their original usernames, except where Hexus's own copy shows an author as
+      "deleted": that choice is kept.</p>
+    <p>Pages were collected slowly, one request at a time, with a user agent that links to this page.</p>
     <h2>Removal requests</h2>
     <p>If one of the recovered posts is yours and you would like it removed, register and report the post, or post in
       <a href="/forum/5">Site Feedback</a>. A moderator will remove it.</p>

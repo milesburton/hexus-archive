@@ -353,12 +353,12 @@ describe("Common Crawl's published index", () => {
     'org,z)/',
   ];
   const cluster = Buffer.from(
-    keys
+    `${keys
       .map(
         (k, i) =>
           `${k} 20201125000000\tcdx-0000${i}.gz\t${i === 3 ? 0 : 999}\t${i === 3 ? block.length : 1}\t${i}`,
       )
-      .join('\n') + '\n',
+      .join('\n')}\n`,
   );
   const files: Record<string, Buffer> = { 'cluster.idx': cluster, 'cdx-00003.gz': block };
   const get = async (url: string, offset: number, length: number) => {
