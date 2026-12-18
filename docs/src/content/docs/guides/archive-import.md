@@ -17,12 +17,12 @@ All three can be stopped and started again; each picks up where it left off.
 | Step | Command | What it does | Output (in `data/archive/`) |
 | --- | --- | --- | --- |
 | List | `npm run archive:list` | Reads the Wayback index (CDX) for every saved `showthread.php` page, one index page every 10 seconds, then keeps one copy of each thread page: the largest copy from before 2007, or failing that the largest later copy. | `cdx/*.txt` (raw index pages), `snapshots.jsonl` |
-| Fetch | `npm run archive:fetch` | Downloads each chosen copy, public-era copies first, one every 4 seconds. Uses curl, because archive.org refuses Node's built-in client. Waits 1, 2, 4… up to 15 minutes when archive.org says it is busy. | `raw/*.html.gz` (untouched pages, a permanent backup), `fetched.jsonl` |
+| Fetch | `npm run archive:fetch` | Downloads each chosen copy, public-era copies first, with two downloads at once and request starts at least 4.5 seconds apart (about 13 a minute). Uses curl, because archive.org refuses Node's built-in client. A rate limit (429) pauses every download for 1, 2, 4… up to 15 minutes; outages (5xx, timeouts) retry from 15 seconds. | `raw/*.html.gz` (untouched pages, a permanent backup), `fetched.jsonl` |
 | Import | `npm run archive:import` | Parses every downloaded page and adds new posts to the database. | rows in `forums`, `threads`, `posts` |
 
-Set `ARCHIVE_DELAY_MS` to change the pause between requests and `ARCHIVE_DIR` to keep the files
-elsewhere. Keep the delay at 4 seconds or more: the Internet Archive is a charity and asks people to
-be gentle.
+Set `ARCHIVE_INTERVAL_MS` to change the gap between requests, `ARCHIVE_WORKERS` the number of
+parallel downloads, and `ARCHIVE_DIR` to keep the files elsewhere. Stay under about 15 requests a
+minute: the Internet Archive is a charity, and it blocks addresses that ask for more.
 
 ## Running it on the server
 
