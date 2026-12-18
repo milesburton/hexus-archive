@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { fileNameFor, PUBLIC_UNTIL, rawUrl } from './cdx.ts';
-import { politeGet, sleep } from './http.ts';
+import { createPacer, politeGet } from './http.ts';
 import {
   appendJsonl,
   archiveDir,
@@ -13,7 +13,10 @@ import {
   readJsonl,
 } from './store.ts';
 
-const DELAY_MS = Number(process.env.ARCHIVE_DELAY_MS ?? 4_000);
+/** Minimum gap between request starts across all workers: 4.5 s is about 13 a minute. */
+const INTERVAL_MS = Number(process.env.ARCHIVE_INTERVAL_MS ?? 4_500);
+/** Parallel downloads. Wayback responses take several seconds, so two keep the pacer busy. */
+const WORKERS = Math.max(1, Number(process.env.ARCHIVE_WORKERS ?? 2));
 const p = paths(archiveDir());
 ensureDirs(p);
 const log = (line: string): void => console.log(`${new Date().toISOString()} ${line}`);
@@ -31,14 +34,30 @@ const pending = readJsonl<Keyed>(p.snapshots)
 
 log(`${done.size} pages already fetched, ${pending.length} to go`);
 
-for (const [i, snapshot] of pending.entries()) {
-  await sleep(DELAY_MS);
-  const res = await politeGet(rawUrl(snapshot), { log });
-  const file = res.status === 200 ? fileNameFor(snapshot.key) : null;
-  if (file) await writeFile(path.join(p.raw, file), gzipSync(res.body));
-  await appendJsonl(p.manifest, { ...snapshot, file, status: res.status, at: new Date().toISOString() });
-  if (i % 25 === 0 || res.status !== 200) {
-    log(`${i + 1}/${pending.length} ${snapshot.key} HTTP ${res.status} ${res.body.length} bytes`);
+const pacer = createPacer(INTERVAL_MS);
+const queue = pending.entries();
+let finished = 0;
+
+const worker = async (): Promise<void> => {
+  for (const [, snapshot] of queue) {
+    await pacer.next();
+    const res = await politeGet(rawUrl(snapshot), {
+      log,
+      // A rate limit seen by one worker pauses them all.
+      onRetry: (status, ms) => {
+        if (status === 429) pacer.holdFor(ms);
+      },
+    });
+    const file = res.status === 200 ? fileNameFor(snapshot.key) : null;
+    if (file) await writeFile(path.join(p.raw, file), gzipSync(res.body));
+    await appendJsonl(p.manifest, { ...snapshot, file, status: res.status, at: new Date().toISOString() });
+    finished += 1;
+    if (finished % 25 === 0 || res.status !== 200) {
+      log(`${finished}/${pending.length} ${snapshot.key} HTTP ${res.status} ${res.body.length} bytes`);
+    }
   }
-}
+};
+
+log(`${WORKERS} workers, one request every ${INTERVAL_MS / 1000}s at most`);
+await Promise.all(Array.from({ length: WORKERS }, worker));
 log('fetch complete');

@@ -34,6 +34,37 @@ export const isRetryable = (status: number): boolean => status === 0 || status =
 export const backoffMs = (attempt: number, baseMs = 60_000, capMs = 15 * 60_000): number =>
   Math.min(capMs, baseMs * 2 ** attempt);
 
+/** Rate limits (429) wait a minute and up; outages (5xx, timeouts) are usually brief, so start at 15 s. */
+export const backoffFor = (status: number, attempt: number): number =>
+  status === 429 ? backoffMs(attempt) : backoffMs(attempt, 15_000);
+
+export type Pacer = {
+  /** Resolves when the caller may start its next request. */
+  readonly next: () => Promise<void>;
+  /** Holds every caller back for `ms`, for example after a 429. */
+  readonly holdFor: (ms: number) => void;
+};
+
+/** Spaces request starts at least `intervalMs` apart, however many workers share it. */
+export const createPacer = (
+  intervalMs: number,
+  clock: () => number = Date.now,
+  wait: (ms: number) => Promise<void> = sleep,
+): Pacer => {
+  let nextSlot = 0;
+  return {
+    next: async () => {
+      const at = Math.max(clock(), nextSlot);
+      nextSlot = at + intervalMs;
+      const ms = at - clock();
+      if (ms > 0) await wait(ms);
+    },
+    holdFor: (ms) => {
+      nextSlot = Math.max(nextSlot, clock() + ms);
+    },
+  };
+};
+
 /** Fetches with exponential back-off while archive.org is rate limiting or unavailable. */
 export const politeGet = async (
   url: string,
@@ -42,13 +73,15 @@ export const politeGet = async (
     readonly wait?: (ms: number) => Promise<void>;
     readonly attempts?: number;
     readonly log?: (line: string) => void;
+    readonly onRetry?: (status: number, ms: number) => void;
   } = {},
 ): Promise<Fetched> => {
-  const { get = curlGet, wait = sleep, attempts = 6, log = () => {} } = options;
+  const { get = curlGet, wait = sleep, attempts = 6, log = () => {}, onRetry = () => {} } = options;
   for (let attempt = 0; ; attempt++) {
     const res = await get(url);
     if (!isRetryable(res.status) || attempt + 1 >= attempts) return res;
-    const ms = backoffMs(attempt);
+    const ms = backoffFor(res.status, attempt);
+    onRetry(res.status, ms);
     log(`HTTP ${res.status} for ${url}; waiting ${Math.round(ms / 1000)}s (attempt ${attempt + 1})`);
     await wait(ms);
   }

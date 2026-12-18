@@ -11,7 +11,14 @@ import {
   rawUrl,
   type Snapshot,
 } from '../src/archive/cdx.ts';
-import { backoffMs, type Fetched, isRetryable, politeGet } from '../src/archive/http.ts';
+import {
+  backoffFor,
+  backoffMs,
+  createPacer,
+  type Fetched,
+  isRetryable,
+  politeGet,
+} from '../src/archive/http.ts';
 import { importPage, snapshotTime } from '../src/archive/importer.ts';
 import {
   decodePage,
@@ -120,9 +127,15 @@ describe('polite fetching', () => {
     const statuses = [429, 503, 200];
     const waits: number[] = [];
     const get = async (): Promise<Fetched> => ({ status: statuses.shift() ?? 0, body: Buffer.from('ok') });
-    const res = await politeGet('u', { get, wait: async (ms) => void waits.push(ms) });
+    const retries: number[] = [];
+    const res = await politeGet('u', {
+      get,
+      wait: async (ms) => void waits.push(ms),
+      onRetry: (status) => void retries.push(status),
+    });
     expect(res.status).toBe(200);
-    expect(waits).toEqual([60_000, 120_000]);
+    expect(waits).toEqual([60_000, 30_000]);
+    expect(retries).toEqual([429, 503]);
   });
 
   it('does not retry missing pages and stops after the last attempt', async () => {
@@ -140,6 +153,32 @@ describe('polite fetching', () => {
   it('classifies statuses and caps the back-off', () => {
     expect([0, 429, 500, 503, 200, 404].map(isRetryable)).toEqual([true, true, true, true, false, false]);
     expect(backoffMs(10)).toBe(15 * 60_000);
+    expect([backoffFor(429, 0), backoffFor(503, 0), backoffFor(0, 2), backoffFor(504, 10)]).toEqual([
+      60_000,
+      15_000,
+      60_000,
+      15 * 60_000,
+    ]);
+  });
+
+  it('spaces requests across workers and holds them all after a rate limit', async () => {
+    let t = 1_000;
+    const waited: number[] = [];
+    const pacer = createPacer(
+      4_500,
+      () => t,
+      async (ms) => {
+        waited.push(ms);
+      },
+    );
+    await Promise.all([pacer.next(), pacer.next(), pacer.next()]);
+    expect(waited).toEqual([4_500, 9_000]);
+    t = 20_000;
+    await pacer.next();
+    expect(waited).toHaveLength(2);
+    pacer.holdFor(60_000);
+    await pacer.next();
+    expect(waited.at(-1)).toBe(60_000);
   });
 });
 
