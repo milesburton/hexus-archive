@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
-  bestSnapshots,
+  addBestSnapshots,
   boardPrefix,
   boardSlugs,
   cdxPageCountUrl,
@@ -27,6 +27,27 @@ const slugs = boardSlugs([
 const prefixes = [...THREAD_PREFIXES, ...slugs.map(boardPrefix)];
 log(`${prefixes.length} prefixes (${slugs.length} boards)`);
 
+// Index pages saved by earlier runs, picked into best copies once; new pages are added as they arrive.
+const best = addBestSnapshots(
+  new Map(),
+  readdirSync(p.cdx)
+    .filter((f) => f.endsWith('.txt'))
+    .flatMap((f) => parseCdx(readFileSync(path.join(p.cdx, f), 'utf8'))),
+);
+
+/** Publishes the pages found so far for the fetcher. Written whole then renamed, so a reader never sees half. */
+const publish = async (): Promise<void> => {
+  const tmp = `${p.snapshots}.tmp`;
+  await writeFile(
+    tmp,
+    [...best].map(([key, s]) => JSON.stringify({ key, ...s })).join('\n') + (best.size ? '\n' : ''),
+  );
+  await rename(tmp, p.snapshots);
+  log(`${best.size} distinct thread pages written to ${p.snapshots}`);
+};
+
+await publish();
+
 for (const prefix of prefixes) {
   const countRes = await politeGet(cdxPageCountUrl(prefix), { log });
   const pages = Number.parseInt(countRes.body.toString('utf8').trim(), 10);
@@ -35,6 +56,7 @@ for (const prefix of prefixes) {
     continue;
   }
   log(`${prefix}: ${pages} index pages`);
+  let added = 0;
   for (let page = 0; page < pages; page++) {
     const file = path.join(
       p.cdx,
@@ -48,16 +70,13 @@ for (const prefix of prefixes) {
       continue;
     }
     await writeFile(file, res.body);
-    log(`index page ${page + 1}/${pages}: ${parseCdx(res.body.toString('utf8')).length} rows`);
+    const rows = parseCdx(res.body.toString('utf8'));
+    addBestSnapshots(best, rows);
+    added += 1;
+    log(`index page ${page + 1}/${pages}: ${rows.length} rows`);
   }
+  // Each board's finds reach the fetcher straight away rather than after the whole listing.
+  if (added > 0) await publish();
 }
 
-const rows = readdirSync(p.cdx)
-  .filter((f) => f.endsWith('.txt'))
-  .flatMap((f) => parseCdx(readFileSync(path.join(p.cdx, f), 'utf8')));
-const best = bestSnapshots(rows);
-await writeFile(
-  p.snapshots,
-  [...best].map(([key, s]) => JSON.stringify({ key, ...s })).join('\n') + (best.size ? '\n' : ''),
-);
-log(`${rows.length} captures, ${best.size} distinct thread pages written to ${p.snapshots}`);
+await publish();

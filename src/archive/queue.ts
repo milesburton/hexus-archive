@@ -13,8 +13,11 @@ export const postIdOf = (key: string): number | null => {
   return m ? Number(m[1]) : null;
 };
 
-/** Threads already imported whole from a printable page, read from the import ledger ids. */
-export const wholeThreadIds = (ledgerIds: Iterable<string>): ReadonlySet<number> =>
+/** A vBSEO printable page (-print.html or -2-print.html): many posts to a page, so few requests per thread. */
+export const isPrintKey = (key: string): boolean => /^v4:\d+:.*-print$/.test(key);
+
+/** Threads with a printable page already imported, read from the import ledger ids. */
+export const printedThreadIds = (ledgerIds: Iterable<string>): ReadonlySet<number> =>
   new Set(
     [...ledgerIds].flatMap((id) => {
       const m = id.match(/(?:^|\/)v4_(\d+)_.*[-_]print\.html\.gz$/);
@@ -22,12 +25,14 @@ export const wholeThreadIds = (ledgerIds: Iterable<string>): ReadonlySet<number>
     }),
   );
 
+export type SkipReason = 'done' | 'excluded' | 'printed' | 'heldPost';
+
 export type QueueInput = {
   readonly snapshots: readonly Keyed[];
   /** Keys already fetched. */
   readonly done: ReadonlySet<string>;
-  /** Threads already held in full, so none of their pages are needed. */
-  readonly wholeThreads: ReadonlySet<number>;
+  /** Threads with a printable page imported: their ordinary pages are not needed. */
+  readonly printedThreads: ReadonlySet<number>;
   /** Threads with at least one post in the database. */
   readonly heldThreads: ReadonlySet<number>;
   /** Original post ids already in the database. */
@@ -38,52 +43,58 @@ export type QueueInput = {
 
 export type QueuePlan = {
   readonly queue: readonly Keyed[];
-  readonly skipped: {
-    readonly done: number;
-    readonly whole: number;
-    readonly heldPost: number;
-    readonly excluded: number;
-  };
-};
-
-/** True when the page could add a thread the library does not have yet. */
-const isNew = (s: Keyed, heldThreads: ReadonlySet<number>): boolean => {
-  const thread = threadIdOf(s.key);
-  return thread === null || !heldThreads.has(thread);
+  readonly skipped: Readonly<Record<SkipReason, number>>;
 };
 
 /**
- * Orders the pages still to fetch: pages that could add a new thread first, then public-era copies,
- * then the largest. Pages already covered (whole thread imported, or the single post already held)
- * are left out.
+ * Orders the pages still to fetch so each request adds as much as it can, since the Wayback Machine
+ * allows only about 13 a minute:
+ *  1. printable pages of threads the library lacks,
+ *  2. other pages of threads the library lacks,
+ *  3. printable pages of threads already held (they fill gaps),
+ *  4. the rest; within each, public-era copies first, then the largest.
+ * Left out: ordinary pages of a thread whose printable page is imported or queued, and single-post
+ * links whose post is held. Printable pages are always kept, as long threads have several.
  */
 export const planQueue = (input: QueueInput): QueuePlan => {
-  const { snapshots, done, wholeThreads, heldThreads, heldPosts, exclude } = input;
-  const skipReason = (s: Keyed): keyof QueuePlan['skipped'] | null => {
+  const { snapshots, done, printedThreads, heldThreads, heldPosts, exclude } = input;
+  // A printable page counts once queued or fetched, even before its import reaches the ledger.
+  const printed = new Set([
+    ...printedThreads,
+    ...snapshots.filter((s) => isPrintKey(s.key) && !exclude?.(s)).flatMap((s) => threadIdOf(s.key) ?? []),
+  ]);
+  const skipReason = (s: Keyed): SkipReason | null => {
     if (done.has(s.key)) return 'done';
     if (exclude?.(s)) return 'excluded';
     const thread = threadIdOf(s.key);
-    if (thread !== null && wholeThreads.has(thread)) return 'whole';
+    if (thread !== null && !isPrintKey(s.key) && printed.has(thread)) return 'printed';
     const post = postIdOf(s.key);
     if (post !== null && heldPosts.has(post)) return 'heldPost';
     return null;
   };
   const reasons = snapshots.map(skipReason);
-  const count = (r: keyof QueuePlan['skipped']): number => reasons.filter((x) => x === r).length;
-  const skipped = {
-    done: count('done'),
-    whole: count('whole'),
-    heldPost: count('heldPost'),
-    excluded: count('excluded'),
+  const count = (r: SkipReason): number => reasons.filter((x) => x === r).length;
+  const tier = (s: Keyed): number => {
+    const thread = threadIdOf(s.key);
+    const isNew = thread === null || !heldThreads.has(thread);
+    const print = isPrintKey(s.key);
+    if (isNew) return print ? 0 : 1;
+    return print ? 2 : 3;
   };
-  const queue = snapshots.filter((_, i) => reasons[i] === null);
   return {
-    queue: queue.toSorted(
-      (a, b) =>
-        Number(isNew(b, heldThreads)) - Number(isNew(a, heldThreads)) ||
-        Number(b.timestamp < PUBLIC_UNTIL) - Number(a.timestamp < PUBLIC_UNTIL) ||
-        b.length - a.length,
-    ),
-    skipped,
+    queue: snapshots
+      .filter((_, i) => reasons[i] === null)
+      .toSorted(
+        (a, b) =>
+          tier(a) - tier(b) ||
+          Number(b.timestamp < PUBLIC_UNTIL) - Number(a.timestamp < PUBLIC_UNTIL) ||
+          b.length - a.length,
+      ),
+    skipped: {
+      done: count('done'),
+      excluded: count('excluded'),
+      printed: count('printed'),
+      heldPost: count('heldPost'),
+    },
   };
 };

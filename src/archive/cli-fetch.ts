@@ -5,7 +5,7 @@ import { gzipSync } from 'node:zlib';
 import Database from 'better-sqlite3';
 import { fileNameFor, rawUrl } from './cdx.ts';
 import { createPacer, politeGet } from './http.ts';
-import { planQueue, wholeThreadIds } from './queue.ts';
+import { planQueue, printedThreadIds } from './queue.ts';
 import { isStaticBoardUrl } from './static-site.ts';
 import {
   appendJsonl,
@@ -25,11 +25,8 @@ const p = paths(archiveDir());
 ensureDirs(p);
 const log = (line: string): void => console.log(`${new Date().toISOString()} ${line}`);
 
-const done = new Set(
-  readJsonl<ManifestEntry>(p.manifest)
-    .filter((e) => e.status === 200 || e.status === 404)
-    .map((e) => e.key),
-);
+/** Pages fetched before the queue is planned again, so new finds and fresh imports are picked up (~2 h). */
+const BATCH = Math.max(1, Number(process.env.ARCHIVE_BATCH ?? 1_500));
 
 /** What the library already holds, so covered pages are not fetched again. Empty without a database. */
 const held = (): { threads: ReadonlySet<number>; posts: ReadonlySet<number> } => {
@@ -51,45 +48,57 @@ const held = (): { threads: ReadonlySet<number>; posts: ReadonlySet<number> } =>
   return result;
 };
 
-const library = held();
-const { queue: pending, skipped } = planQueue({
-  snapshots: readJsonl<Keyed>(p.snapshots),
-  done,
-  wholeThreads: wholeThreadIds(
-    readJsonl<{ id: string }>(path.join(p.root, 'imported.jsonl')).map((e) => e.id),
-  ),
-  heldThreads: library.threads,
-  heldPosts: library.posts,
-  // The static copy on forums.hexus.net serves these boards whole, so the archive is spared them.
-  exclude: (s) => isStaticBoardUrl(s.original),
-});
-
-log(`${done.size} pages already fetched, ${pending.length} to go; skipped ${JSON.stringify(skipped)}`);
-
-const pacer = createPacer(INTERVAL_MS);
-const queue = pending.entries();
-let finished = 0;
-
-const worker = async (): Promise<void> => {
-  for (const [, snapshot] of queue) {
-    await pacer.next();
-    const res = await politeGet(rawUrl(snapshot), {
-      log,
-      // A rate limit seen by one worker pauses them all.
-      onRetry: (status, ms) => {
-        if (status === 429) pacer.holdFor(ms);
-      },
-    });
-    const file = res.status === 200 ? fileNameFor(snapshot.key) : null;
-    if (file) await writeFile(path.join(p.raw, file), gzipSync(res.body));
-    await appendJsonl(p.manifest, { ...snapshot, file, status: res.status, at: new Date().toISOString() });
-    finished += 1;
-    if (finished % 25 === 0 || res.status !== 200) {
-      log(`${finished}/${pending.length} ${snapshot.key} HTTP ${res.status} ${res.body.length} bytes`);
-    }
-  }
+const plan = (): readonly Keyed[] => {
+  const done = new Set(
+    readJsonl<ManifestEntry>(p.manifest)
+      .filter((e) => e.status === 200 || e.status === 404)
+      .map((e) => e.key),
+  );
+  const library = held();
+  const { queue, skipped } = planQueue({
+    snapshots: readJsonl<Keyed>(p.snapshots),
+    done,
+    printedThreads: printedThreadIds(
+      readJsonl<{ id: string }>(path.join(p.root, 'imported.jsonl')).map((e) => e.id),
+    ),
+    heldThreads: library.threads,
+    heldPosts: library.posts,
+    // The static copy on forums.hexus.net serves these boards whole, so the archive is spared them.
+    exclude: (s) => isStaticBoardUrl(s.original),
+  });
+  log(`${done.size} pages already fetched, ${queue.length} to go; skipped ${JSON.stringify(skipped)}`);
+  return queue;
 };
 
-log(`${WORKERS} workers, one request every ${INTERVAL_MS / 1000}s at most`);
-await Promise.all(Array.from({ length: WORKERS }, worker));
+const pacer = createPacer(INTERVAL_MS);
+
+const fetchBatch = async (batch: readonly Keyed[]): Promise<void> => {
+  const queue = batch.entries();
+  let finished = 0;
+  const worker = async (): Promise<void> => {
+    for (const [, snapshot] of queue) {
+      await pacer.next();
+      const res = await politeGet(rawUrl(snapshot), {
+        log,
+        // A rate limit seen by one worker pauses them all.
+        onRetry: (status, ms) => {
+          if (status === 429) pacer.holdFor(ms);
+        },
+      });
+      const file = res.status === 200 ? fileNameFor(snapshot.key) : null;
+      if (file) await writeFile(path.join(p.raw, file), gzipSync(res.body));
+      await appendJsonl(p.manifest, { ...snapshot, file, status: res.status, at: new Date().toISOString() });
+      finished += 1;
+      if (finished % 25 === 0 || res.status !== 200) {
+        log(`${finished}/${batch.length} ${snapshot.key} HTTP ${res.status} ${res.body.length} bytes`);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: WORKERS }, worker));
+};
+
+log(`${WORKERS} workers, one request every ${INTERVAL_MS / 1000}s at most, re-planning every ${BATCH} pages`);
+for (let queue = plan(); queue.length > 0; queue = plan()) {
+  await fetchBatch(queue.slice(0, BATCH));
+}
 log('fetch complete');

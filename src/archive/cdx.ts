@@ -99,9 +99,18 @@ const better = (a: Snapshot, b: Snapshot): Snapshot => {
 };
 
 /** Picks one copy per thread page: prefer the public era, then the largest copy. */
-export const bestSnapshots = (rows: readonly Snapshot[]): ReadonlyMap<string, Snapshot> => {
-  // Local accumulator: copying a map per row would be quadratic over ~100k rows.
-  const best = new Map<string, Snapshot>();
+export const bestSnapshots = (rows: readonly Snapshot[]): ReadonlyMap<string, Snapshot> =>
+  addBestSnapshots(new Map(), rows);
+
+/**
+ * Adds rows to a running pick of best copies, so a long listing can publish what it has found so far
+ * without re-reading every index page. Mutates and returns `best`: copying a map of ~500k pages per
+ * index page would be needlessly slow.
+ */
+export const addBestSnapshots = (
+  best: Map<string, Snapshot>,
+  rows: readonly Snapshot[],
+): Map<string, Snapshot> => {
   for (const row of rows) {
     const key = row.status === '200' ? pageKey(row.original) : null;
     if (key === null) continue;
