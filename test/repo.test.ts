@@ -58,6 +58,14 @@ describe('schema', () => {
     expect(migrate(db)).toBe(4);
     expect(listForumSummaries(db)).toHaveLength(5);
   });
+
+  it('lists archive boards before the live community boards', () => {
+    db.prepare(
+      "INSERT INTO forums (category, name, description, sort_order, is_archive) VALUES ('Hexus.net archive: X', 'Old board', '', 0, 1)",
+    ).run();
+    expect(listForumSummaries(db)[0]?.name).toBe('Old board');
+    expect(listForumSummaries(db).at(-1)?.is_archive).toBe(0);
+  });
 });
 
 describe('threads and posts', () => {

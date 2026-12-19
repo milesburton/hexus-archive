@@ -258,12 +258,12 @@ export const listForumSummaries = (db: Db): readonly ForumSummary[] =>
          (SELECT COUNT(*) FROM posts p JOIN threads t ON t.id = p.thread_id
             WHERE t.forum_id = f.id AND t.deleted_at IS NULL AND p.deleted_at IS NULL) AS post_count,
          (SELECT MAX(t.last_post_at) FROM threads t WHERE t.forum_id = f.id AND t.deleted_at IS NULL) AS last_post_at
-       FROM forums f ORDER BY f.is_archive, f.sort_order, f.name`,
+       FROM forums f ORDER BY f.is_archive DESC, f.sort_order, f.name`,
     )
     .all() as ForumSummary[];
 
 export const listForums = (db: Db): readonly Forum[] =>
-  db.prepare('SELECT * FROM forums ORDER BY is_archive, sort_order, name').all() as Forum[];
+  db.prepare('SELECT * FROM forums ORDER BY is_archive DESC, sort_order, name').all() as Forum[];
 
 export const findForum = (db: Db, id: number): Forum | undefined =>
   db.prepare('SELECT * FROM forums WHERE id = ?').get(id) as Forum | undefined;
