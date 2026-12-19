@@ -25,6 +25,15 @@ export const printedThreadIds = (ledgerIds: Iterable<string>): ReadonlySet<numbe
     }),
   );
 
+/**
+ * The page number in a page key (t:, lite:, or vBSEO -N / -N-print), 1 when there is none. A vBSEO
+ * title ending in a number (gtx-980) reads as a late page; that only delays it within its tier.
+ */
+export const pageOf = (key: string): number => {
+  const m = key.match(/^(?:t|lite):\d+:(\d+)/) ?? key.match(/^v4:\d+:.*-(\d+)(?:-print)?$/);
+  return m ? Number(m[1]) : 1;
+};
+
 export type SkipReason = 'done' | 'excluded' | 'printed' | 'heldPost';
 
 export type QueueInput = {
@@ -49,10 +58,12 @@ export type QueuePlan = {
 /**
  * Orders the pages still to fetch so each request adds as much as it can, since the Wayback Machine
  * allows only about 13 a minute:
- *  1. printable pages of threads the library lacks,
- *  2. other pages of threads the library lacks,
+ *  1. printable pages of threads the library lacks (up to 16 posts each),
+ *  2. other pages of threads the library lacks (about 10 posts each),
  *  3. printable pages of threads already held (they fill gaps),
- *  4. the rest; within each, public-era copies first, then the largest.
+ *  4. other thread pages, then single-post links last (one post each);
+ * within each, a thread's first page before its later ones (each new thread appears as early as
+ * possible), then public-era copies, then the largest.
  * Left out: ordinary pages of a thread whose printable page is imported or queued, and single-post
  * links whose post is held. Printable pages are always kept, as long threads have several.
  */
@@ -76,7 +87,8 @@ export const planQueue = (input: QueueInput): QueuePlan => {
   const count = (r: SkipReason): number => reasons.filter((x) => x === r).length;
   const tier = (s: Keyed): number => {
     const thread = threadIdOf(s.key);
-    const isNew = thread === null || !heldThreads.has(thread);
+    if (thread === null) return 4;
+    const isNew = !heldThreads.has(thread);
     const print = isPrintKey(s.key);
     if (isNew) return print ? 0 : 1;
     return print ? 2 : 3;
@@ -87,6 +99,7 @@ export const planQueue = (input: QueueInput): QueuePlan => {
       .toSorted(
         (a, b) =>
           tier(a) - tier(b) ||
+          pageOf(a.key) - pageOf(b.key) ||
           Number(b.timestamp < PUBLIC_UNTIL) - Number(a.timestamp < PUBLIC_UNTIL) ||
           b.length - a.length,
       ),

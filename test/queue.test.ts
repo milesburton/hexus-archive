@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   isPrintKey,
+  pageOf,
   planQueue,
   postIdOf,
   printedThreadIds,
@@ -58,7 +59,7 @@ describe('fetch queue', () => {
         exclude: (s) => s.key === 'v4:3:x',
       },
     );
-    expect(keys(queue)).toEqual(['p:11', 't:4:1:']);
+    expect(keys(queue)).toEqual(['t:4:1:', 'p:11']);
     expect(skipped).toEqual({ done: 1, excluded: 1, printed: 0, heldPost: 1 });
   });
 
@@ -89,5 +90,33 @@ describe('fetch queue', () => {
       { heldThreads: new Set([1]) },
     );
     expect(keys(queue)).toEqual(['v4:9:new-print', 't:4:1:', 't:3:1:', 't:2:1:', 'v4:1:held-2-print']);
+  });
+
+  it('reads page numbers from page keys', () => {
+    expect(pageOf('t:5:3:')).toBe(3);
+    expect(pageOf('lite:5:2')).toBe(2);
+    expect(pageOf('v4:5:title-7-print')).toBe(7);
+    expect(pageOf('v4:5:title-print')).toBe(1);
+    expect(pageOf('v4:5:title-4')).toBe(4);
+    expect(pageOf('p:5')).toBe(1);
+  });
+
+  it('fetches first pages before later ones and single-post links last', () => {
+    const { queue } = plan([
+      snap('p:77', '20050101000000', 99999),
+      snap('v4:8:b-3-print', '20210101000000', 9000),
+      snap('v4:9:a-print', '20210101000000', 10),
+      snap('v4:8:b-print', '20210101000000', 20),
+      snap('t:4:2:', '20050101000000', 9000),
+      snap('t:4:1:', '20050101000000', 10),
+    ]);
+    expect(keys(queue)).toEqual([
+      'v4:8:b-print',
+      'v4:9:a-print',
+      'v4:8:b-3-print',
+      't:4:1:',
+      't:4:2:',
+      'p:77',
+    ]);
   });
 });
