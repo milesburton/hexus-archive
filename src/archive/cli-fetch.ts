@@ -25,6 +25,9 @@ const p = paths(archiveDir());
 ensureDirs(p);
 const log = (line: string): void => console.log(`${new Date().toISOString()} ${line}`);
 
+/** Outcomes that are settled: the page, a missing capture, or a capture of the forum refusing the crawler. */
+const FINAL_STATUSES: ReadonlySet<number> = new Set([200, 403, 404]);
+
 /** Pages fetched before the queue is planned again, so new finds and fresh imports are picked up (~2 h). */
 const BATCH = Math.max(1, Number(process.env.ARCHIVE_BATCH ?? 1_500));
 
@@ -51,7 +54,9 @@ const held = (): { threads: ReadonlySet<number>; posts: ReadonlySet<number> } =>
 const plan = (): readonly Keyed[] => {
   const done = new Set(
     readJsonl<ManifestEntry>(p.manifest)
-      .filter((e) => e.status === 200 || e.status === 404)
+      // 403 is the forum's own refusal replayed from the capture (Hexus blocked that crawl), so it will
+      // never change; only outages and rate limits are worth another try.
+      .filter((e) => FINAL_STATUSES.has(e.status))
       .map((e) => e.key),
   );
   const library = held();
