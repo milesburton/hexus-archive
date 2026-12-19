@@ -1,8 +1,11 @@
+import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { fileNameFor, PUBLIC_UNTIL, rawUrl } from './cdx.ts';
+import Database from 'better-sqlite3';
+import { fileNameFor, rawUrl } from './cdx.ts';
 import { createPacer, politeGet } from './http.ts';
+import { planQueue, wholeThreadIds } from './queue.ts';
 import { isStaticBoardUrl } from './static-site.ts';
 import {
   appendJsonl,
@@ -27,14 +30,41 @@ const done = new Set(
     .filter((e) => e.status === 200 || e.status === 404)
     .map((e) => e.key),
 );
-const pending = readJsonl<Keyed>(p.snapshots)
-  // The static copy on forums.hexus.net serves these boards whole, so the archive is spared them.
-  .filter((s) => !done.has(s.key) && !isStaticBoardUrl(s.original))
-  .toSorted(
-    (a, b) => Number(b.timestamp < PUBLIC_UNTIL) - Number(a.timestamp < PUBLIC_UNTIL) || b.length - a.length,
-  );
 
-log(`${done.size} pages already fetched, ${pending.length} to go`);
+/** What the library already holds, so covered pages are not fetched again. Empty without a database. */
+const held = (): { threads: ReadonlySet<number>; posts: ReadonlySet<number> } => {
+  const dbPath = process.env.DB_PATH;
+  if (!dbPath || !existsSync(dbPath)) return { threads: new Set(), posts: new Set() };
+  const db = new Database(dbPath, { readonly: true });
+  const ids = (sql: string): ReadonlySet<number> =>
+    new Set(
+      db
+        .prepare<[], { id: number }>(sql)
+        .all()
+        .map((r) => r.id),
+    );
+  const result = {
+    threads: ids('SELECT legacy_id AS id FROM threads WHERE legacy_id IS NOT NULL'),
+    posts: ids('SELECT legacy_id AS id FROM posts WHERE legacy_id IS NOT NULL'),
+  };
+  db.close();
+  return result;
+};
+
+const library = held();
+const { queue: pending, skipped } = planQueue({
+  snapshots: readJsonl<Keyed>(p.snapshots),
+  done,
+  wholeThreads: wholeThreadIds(
+    readJsonl<{ id: string }>(path.join(p.root, 'imported.jsonl')).map((e) => e.id),
+  ),
+  heldThreads: library.threads,
+  heldPosts: library.posts,
+  // The static copy on forums.hexus.net serves these boards whole, so the archive is spared them.
+  exclude: (s) => isStaticBoardUrl(s.original),
+});
+
+log(`${done.size} pages already fetched, ${pending.length} to go; skipped ${JSON.stringify(skipped)}`);
 
 const pacer = createPacer(INTERVAL_MS);
 const queue = pending.entries();
