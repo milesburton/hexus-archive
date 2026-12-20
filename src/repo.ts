@@ -21,8 +21,9 @@ export const POSTS_PER_PAGE = 20;
 export const MEMBERS_PER_PAGE = 50;
 export const RESULTS_PER_PAGE = 25;
 
-const USER_COLUMNS =
-  'id, username, email, role, joined_at, post_count, banned_at, ban_reason, must_change_password, totp_enabled_at, last_activity_at, last_visit_at';
+const USER_COLUMNS = `id, username, email, role, joined_at, post_count, banned_at, ban_reason, must_change_password,
+  totp_enabled_at, last_activity_at, last_visit_at, location, about, signature,
+  (SELECT updated_at FROM avatars WHERE avatars.user_id = users.id) AS avatar_at`;
 
 // Users
 
@@ -236,11 +237,48 @@ export const findSessionUser = (db: Db, sessionId: string): User | undefined =>
   db
     .prepare(
       `SELECT u.id, u.username, u.email, u.role, u.joined_at, u.post_count, u.banned_at, u.ban_reason,
-              u.must_change_password, u.totp_enabled_at, u.last_activity_at, u.last_visit_at
+              u.must_change_password, u.totp_enabled_at, u.last_activity_at, u.last_visit_at,
+              u.location, u.about, u.signature,
+              (SELECT updated_at FROM avatars WHERE avatars.user_id = u.id) AS avatar_at
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = ? AND s.expires_at > ? AND u.banned_at IS NULL`,
     )
     .get(sessionId, now()) as User | undefined;
+
+// Profiles and avatars
+
+export const PROFILE_LIMITS = { location: 50, about: 1000, signature: 300, signatureLines: 4 } as const;
+
+export const updateProfile = (
+  db: Db,
+  userId: number,
+  input: { readonly location: string; readonly about: string; readonly signature: string },
+): void => {
+  db.prepare('UPDATE users SET location = ?, about = ?, signature = ? WHERE id = ?').run(
+    input.location,
+    input.about,
+    input.signature,
+    userId,
+  );
+};
+
+export type Avatar = { readonly mime: string; readonly data: Buffer; readonly updated_at: number };
+
+export const findAvatar = (db: Db, userId: number): Avatar | undefined =>
+  db.prepare('SELECT mime, data, updated_at FROM avatars WHERE user_id = ?').get(userId) as
+    | Avatar
+    | undefined;
+
+export const setAvatar = (db: Db, userId: number, mime: string, data: Buffer, t: number = now()): void => {
+  db.prepare(
+    `INSERT INTO avatars (user_id, mime, data, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT (user_id) DO UPDATE SET mime = excluded.mime, data = excluded.data, updated_at = excluded.updated_at`,
+  ).run(userId, mime, data, t);
+};
+
+export const deleteAvatar = (db: Db, userId: number): void => {
+  db.prepare('DELETE FROM avatars WHERE user_id = ?').run(userId);
+};
 
 // Visits, read markers and who's online
 
@@ -521,9 +559,12 @@ export const listPosts = (db: Db, threadId: number, requested: number): Page<Pos
     .prepare(
       `SELECT p.*, u.role AS author_role, u.post_count AS author_post_count, u.joined_at AS author_joined_at,
               am.id AS archive_member_id, am.post_count AS archive_post_count,
-              am.first_post_at AS archive_first_post_at, am.claimed_by AS archive_claimed_by
+              am.first_post_at AS archive_first_post_at, am.claimed_by AS archive_claimed_by,
+              u.location AS author_location, u.signature AS author_signature,
+              av.user_id AS avatar_user_id, av.updated_at AS avatar_at
        FROM posts p LEFT JOIN users u ON u.id = p.user_id
        LEFT JOIN archive_members am ON p.is_archived = 1 AND am.username = p.author
+       LEFT JOIN avatars av ON av.user_id = COALESCE(p.user_id, am.claimed_by)
        WHERE p.thread_id = ? AND p.deleted_at IS NULL
        ORDER BY p.created_at, p.id LIMIT ? OFFSET ?`,
     )

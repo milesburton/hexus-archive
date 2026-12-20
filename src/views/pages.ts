@@ -18,7 +18,7 @@ import { ROLES } from '../model.ts';
 import { canBan, canChangeRole, canDeletePost, canEditPost, canReport, isModerator } from '../permissions.ts';
 import type { OnlineMember } from '../repo.ts';
 import { POSTS_PER_PAGE, SNIPPET_MARKS } from '../repo.ts';
-import { avatarHref } from './avatar.ts';
+import { avatarHref, uploadedAvatarHref, userAvatarHref } from './avatar.ts';
 import {
   formError,
   monthYear,
@@ -26,6 +26,7 @@ import {
   plural,
   postBody,
   rankBadge,
+  rankFor,
   roleBadge,
   time,
 } from './components.ts';
@@ -285,6 +286,7 @@ const authorDetails = (p: PostWithAuthor): Html => {
   if (p.user_id !== null && p.author_post_count !== null) {
     return html`<dl class="userstats">
       ${p.author_joined_at !== null ? html`<dt>Join date</dt><dd>${monthYear(p.author_joined_at)}</dd>` : ''}
+      ${p.author_location ? html`<dt>Location</dt><dd>${p.author_location}</dd>` : ''}
       <dt>Posts</dt><dd>${p.author_post_count.toLocaleString('en-GB')}</dd></dl>`;
   }
   if (p.archive_member_id !== null && p.archive_post_count !== null) {
@@ -317,11 +319,12 @@ const postbit = (
         ${p.author_role === 'admin' || p.author_role === 'moderator' ? roleBadge(p.author_role, false) : ''}
         ${posts !== null ? rankBadge(posts) : ''}
         ${p.is_archived === 1 ? roleBadge(null, true) : ''}
-        <img class="avatar" src="${avatarHref(p.author)}" alt="" width="80" height="80" loading="lazy">
+        <img class="avatar" src="${p.avatar_user_id !== null && p.avatar_at !== null ? uploadedAvatarHref(p.avatar_user_id, p.avatar_at) : avatarHref(p.author)}" alt="" width="80" height="80" loading="lazy">
         ${authorDetails(p)}
       </div>
       <div class="postbody">
         <div class="postcontent">${postBody(p.body)}</div>
+        ${p.user_id !== null && p.author_signature ? html`<div class="signature" role="note" aria-label="Signature">${p.author_signature}</div>` : ''}
         ${p.edited_at ? html`<p class="edited">Last edited ${time(p.edited_at)}</p>` : ''}
         ${postActions(ctx, p, thread, p.id === firstPostId)}
       </div>
@@ -522,10 +525,14 @@ export const memberPage = (
   body: html`
 <section class="block" aria-labelledby="member-title">
   <h1 class="blockhead" id="member-title">${member.username}</h1>
+  <div class="profile-head">
+  <img class="avatar" src="${userAvatarHref(member)}" alt="" width="80" height="80">
   <dl class="profile">
     <dt>Role</dt><dd>${roleBadge(member.role, false)}</dd>
+    <dt>Rank</dt><dd>${rankFor(member.post_count).title}</dd>
     <dt>Joined</dt><dd>${time(member.joined_at)}</dd>
     <dt>Posts</dt><dd>${member.post_count.toLocaleString('en-GB')}</dd>
+    ${member.location ? html`<dt>Location</dt><dd>${member.location}</dd>` : ''}
     ${member.banned_at ? html`<dt>Status</dt><dd>Banned ${time(member.banned_at)}</dd>` : ''}
     ${
       original
@@ -533,6 +540,10 @@ export const memberPage = (
         : ''
     }
   </dl>
+  </div>
+  ${member.about ? html`<h2 class="thead">About ${member.username}</h2><p class="about panel">${member.about}</p>` : ''}
+  ${member.signature ? html`<h2 class="thead">Signature</h2><div class="panel"><div class="signature">${member.signature}</div></div>` : ''}
+  ${ctx.user?.id === member.id ? html`<p class="panel"><a href="/account/profile">Edit your profile</a></p>` : ''}
   ${
     canBan(ctx.user, member)
       ? html`<div class="mod-tools">${

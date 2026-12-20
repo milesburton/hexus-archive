@@ -26,6 +26,10 @@ const user = (id: number, role: Role = 'member', banned = false): User => ({
   totp_enabled_at: null,
   last_activity_at: null,
   last_visit_at: null,
+  location: '',
+  about: '',
+  signature: '',
+  avatar_at: null,
 });
 
 const forum = (isArchive = false): Forum => ({

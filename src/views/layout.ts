@@ -1,7 +1,7 @@
 import { type Html, html, raw } from '../html.ts';
 import type { User } from '../model.ts';
 import { isAdmin, isModerator } from '../permissions.ts';
-import { avatarHref } from './avatar.ts';
+import { userAvatarHref } from './avatar.ts';
 import { clock, time } from './components.ts';
 import { LOGO_MARK } from './icons.ts';
 
@@ -36,7 +36,7 @@ const tab = (current: Nav, key: Nav, href: string, label: string): Html =>
 const userPanel = (ctx: Context, nav: Nav): Html =>
   ctx.user
     ? html`<div class="welcome">
-        <img class="welcome-avatar" src="${avatarHref(ctx.user.username)}" alt="" width="40" height="40">
+        <img class="welcome-avatar" src="${userAvatarHref(ctx.user)}" alt="" width="40" height="40">
         <div>Welcome back, <a href="/member/${ctx.user.id}"><strong>${ctx.user.username}</strong></a>.
           ${ctx.user.last_visit_at !== null ? html`<div class="welcome-links">Last visit: ${time(ctx.user.last_visit_at)}</div>` : ''}
           <div class="welcome-links"><a href="/account">Your account</a>

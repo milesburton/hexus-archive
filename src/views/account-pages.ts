@@ -1,6 +1,9 @@
+import { AVATAR_MAX_SIDE } from '../avatars.ts';
 import { type Html, html, raw } from '../html.ts';
 import type { User } from '../model.ts';
 import { isModerator } from '../permissions.ts';
+import { PROFILE_LIMITS } from '../repo.ts';
+import { userAvatarHref } from './avatar.ts';
 import { formError, plural, time } from './components.ts';
 import { type Context, csrfField, type PageSpec } from './layout.ts';
 
@@ -35,6 +38,8 @@ export const accountPage = (user: User, recoveryCodesLeft: number): PageSpec => 
   body: html`
 <div class="authform">
   <h1>Your account</h1>
+  <h2>Profile</h2>
+  <p><a href="/account/profile">Edit your avatar, location, signature and about you</a></p>
   <h2>Password</h2>
   <p><a href="/account/password">Change your password</a></p>
   <h2>Two-factor authentication</h2>
@@ -144,5 +149,46 @@ export const twoFactorManagePage = (
     <button class="btn" type="submit">Turn off two-factor authentication</button>
   </form>`
   }
+</div>`,
+});
+
+export const profilePage = (ctx: Context, user: User, error: string | null = null): PageSpec => ({
+  title: 'Your profile',
+  crumbs: [ACCOUNT_CRUMB, { label: 'Your profile' }],
+  body: html`
+<div class="authform">
+  <h1>Your profile</h1>
+  ${formError(error)}
+  <h2>Avatar</h2>
+  <div class="avatar-edit">
+    <img class="avatar" src="${userAvatarHref(user)}" alt="Your current avatar" width="80" height="80">
+    <div>
+      <form method="post" action="/account/profile/avatar?_csrf=${encodeURIComponent(ctx.csrf)}" enctype="multipart/form-data">
+        <label for="avatar-file">Upload a picture</label>
+        <input id="avatar-file" type="file" name="avatar" accept="image/png,image/jpeg,image/gif" required aria-describedby="avatar-hint">
+        <p class="hint" id="avatar-hint">PNG, JPEG or GIF, up to 100 KB and ${AVATAR_MAX_SIDE} by ${AVATAR_MAX_SIDE} pixels. It is shown at 80 by 80.</p>
+        <button class="btn" type="submit">Upload avatar</button>
+      </form>
+      ${
+        user.avatar_at !== null
+          ? html`<form method="post" action="/account/profile/avatar/delete">${csrfField(ctx)}
+        <button class="btn-small" type="submit">Remove avatar</button></form>`
+          : html`<p class="hint">You have a generated avatar until you upload one.</p>`
+      }
+    </div>
+  </div>
+  <h2>About you</h2>
+  <form method="post" action="/account/profile">${csrfField(ctx)}
+    <label for="p-location">Location</label>
+    <input id="p-location" type="text" name="location" maxlength="${PROFILE_LIMITS.location}" value="${user.location}" aria-describedby="p-location-hint">
+    <p class="hint" id="p-location-hint">Shown next to your posts, for example "Leeds". Optional.</p>
+    <label for="p-about">About you</label>
+    <textarea id="p-about" name="about" maxlength="${PROFILE_LIMITS.about}" aria-describedby="p-about-hint">${user.about}</textarea>
+    <p class="hint" id="p-about-hint">Shown on your profile. Up to ${PROFILE_LIMITS.about} characters.</p>
+    <label for="p-signature">Signature</label>
+    <textarea id="p-signature" class="short" name="signature" maxlength="${PROFILE_LIMITS.signature}" aria-describedby="p-signature-hint">${user.signature}</textarea>
+    <p class="hint" id="p-signature-hint">Shown under each of your posts. Up to ${PROFILE_LIMITS.signatureLines} lines and ${PROFILE_LIMITS.signature} characters: your rig, a quote, a link.</p>
+    <button class="btn" type="submit">Save profile</button>
+  </form>
 </div>`,
 });

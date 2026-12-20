@@ -16,6 +16,11 @@ export type User = {
   readonly totp_enabled_at: number | null;
   readonly last_activity_at: number | null;
   readonly last_visit_at: number | null;
+  readonly location: string;
+  readonly about: string;
+  readonly signature: string;
+  /** When the member last uploaded an avatar; null while they use the generated one. */
+  readonly avatar_at: number | null;
 };
 
 export type Forum = {
@@ -88,6 +93,11 @@ export type PostWithAuthor = Post & {
   readonly archive_post_count: number | null;
   readonly archive_first_post_at: number | null;
   readonly archive_claimed_by: number | null;
+  readonly author_location: string | null;
+  readonly author_signature: string | null;
+  /** The account whose uploaded avatar the post shows (the author, or whoever claimed the old name). */
+  readonly avatar_user_id: number | null;
+  readonly avatar_at: number | null;
 };
 
 export type Report = {

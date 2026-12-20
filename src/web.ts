@@ -36,6 +36,9 @@ export const FLASH_MESSAGES: Readonly<Record<string, Flash>> = {
   'claim-linked': { kind: 'error', text: 'Your account is already linked to an original member.' },
   deleted: { kind: 'ok', text: 'Deleted.' },
   'marked-read': { kind: 'ok', text: 'All posts are marked as read.' },
+  'profile-saved': { kind: 'ok', text: 'Your profile has been saved.' },
+  'avatar-saved': { kind: 'ok', text: 'Your new avatar is up.' },
+  'avatar-removed': { kind: 'ok', text: 'Your avatar is removed. You have the generated one again.' },
   'slow-down': {
     kind: 'error',
     text: 'You are doing that too often. Please wait a few minutes and try again.',
@@ -132,7 +135,9 @@ export const sessionAndCsrf =
       res.clearCookie(FLASH_COOKIE, cookieOptions(req));
     }
 
-    if (req.method === 'POST' && !safeEqual(field(req, '_csrf'), existing ?? '')) {
+    // Multipart bodies (avatar uploads) are parsed later, so their forms carry the token in the address.
+    const token = req.is('multipart/form-data') ? String(req.query._csrf ?? '') : field(req, '_csrf');
+    if (req.method === 'POST' && !safeEqual(token, existing ?? '')) {
       renderError(
         res,
         403,

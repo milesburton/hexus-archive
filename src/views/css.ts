@@ -123,6 +123,12 @@ export const CSS = `
     width: 100%; padding: 5px 6px; font-size: 0.875rem; border: 1px solid #5a6b7d; font-family: Verdana, Tahoma, Arial, sans-serif; color: #1b2b3c; background: #fff;
   }
   textarea { height: 160px; resize: vertical; }
+  textarea.short { height: 90px; }
+  .avatar-edit { display: flex; gap: 14px; align-items: flex-start; }
+  .avatar-edit form { margin-bottom: 8px; }
+  .signature { margin-top: 12px; padding-top: 6px; border-top: 1px solid #b7c4d3; font-size: 0.75rem; color: #4a5866; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 60ch; }
+  .about { padding: 0 12px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .profile-head { display: flex; gap: 14px; align-items: flex-start; padding: 12px 12px 0; }
   .btn { margin-top: 10px; padding: 5px 16px; background: linear-gradient(to bottom, #b34700, #8f3900); color: #fff; border: 1px solid #5e2600;
     font-size: 0.8125rem; font-weight: bold; cursor: pointer; font-family: Verdana, Tahoma, sans-serif; text-decoration: none; display: inline-block; }
   .btn:hover { background: #8f3900; color: #fff; }

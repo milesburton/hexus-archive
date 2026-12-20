@@ -213,6 +213,18 @@ const MIGRATIONS: readonly string[] = [
   CREATE TRIGGER cv_users_ban AFTER UPDATE OF banned_at ON users BEGIN UPDATE content_version SET n = n + 1; END;
   CREATE TRIGGER cv_members_ins AFTER INSERT ON archive_members BEGIN UPDATE content_version SET n = n + 1; END;
   `,
+  // Profiles: location, about, signature, and an uploaded avatar.
+  `
+  ALTER TABLE users ADD COLUMN location  TEXT NOT NULL DEFAULT '';
+  ALTER TABLE users ADD COLUMN about     TEXT NOT NULL DEFAULT '';
+  ALTER TABLE users ADD COLUMN signature TEXT NOT NULL DEFAULT '';
+  CREATE TABLE avatars (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    mime       TEXT    NOT NULL CHECK (mime IN ('image/png', 'image/jpeg', 'image/gif')),
+    data       BLOB    NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export const migrate = (db: Db): number => {

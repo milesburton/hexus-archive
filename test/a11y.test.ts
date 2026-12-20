@@ -99,6 +99,7 @@ describe('accessibility (axe, WCAG 2.2 AA)', () => {
     '/mod',
     '/admin',
     '/new',
+    '/account/profile',
     '/',
     '/member/1',
     '/forum/1/new-thread',

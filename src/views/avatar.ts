@@ -32,3 +32,13 @@ export const avatarSvg = (name: string): string => {
 };
 
 export const avatarHref = (name: string): string => `/avatar/${encodeURIComponent(name)}`;
+
+/** A member's uploaded avatar, with its upload time so a new one is not hidden by caches. */
+export const uploadedAvatarHref = (userId: number, at: number): string => `/avatar/u/${userId}?v=${at}`;
+
+export const userAvatarHref = (user: {
+  readonly id: number;
+  readonly username: string;
+  readonly avatar_at: number | null;
+}): string =>
+  user.avatar_at !== null ? uploadedAvatarHref(user.id, user.avatar_at) : avatarHref(user.username);
