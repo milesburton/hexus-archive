@@ -253,6 +253,15 @@ const MIGRATIONS: readonly string[] = [
   CREATE INDEX idx_subscriptions_thread ON thread_subscriptions(thread_id);
   CREATE INDEX idx_posts_live_author ON posts(author COLLATE NOCASE, created_at) WHERE is_archived = 0;
   `,
+  // Block list: members whose private messages someone does not want.
+  `
+  CREATE TABLE user_blocks (
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, blocked_id)
+  ) WITHOUT ROWID;
+  `,
 ];
 
 export const migrate = (db: Db): number => {

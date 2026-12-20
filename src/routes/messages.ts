@@ -2,15 +2,20 @@ import { type Response, Router } from 'express';
 import type { User } from '../model.ts';
 import { parsePage } from '../paging.ts';
 import {
+  blockUser,
   deleteMessageFor,
   findMessageFor,
+  findUserById,
   findUserByName,
+  hasBlocked,
+  listBlocked,
   listMessages,
   MESSAGE_LIMITS,
   markMessageRead,
   sendMessage,
+  unblockUser,
 } from '../repo.ts';
-import { composePage, type Draft, messagePage, messagesPage } from '../views/message-pages.ts';
+import { blockedPage, composePage, type Draft, messagePage, messagesPage } from '../views/message-pages.ts';
 import {
   context,
   currentUser,
@@ -20,6 +25,7 @@ import {
   render,
   renderError,
   requireUser,
+  safeNext,
   setFlash,
 } from '../web.ts';
 
@@ -112,6 +118,13 @@ export const messageRoutes = ({ db, limits }: Deps): Router => {
       );
     if (recipient.id === user.id)
       return render(res, composePage(context(res), draft, 'You cannot send a message to yourself.'), 400);
+    // Staff are never held back by a block, so moderation notices always arrive.
+    if (user.role === 'member' && hasBlocked(db, recipient.id, user.id))
+      return render(
+        res,
+        composePage(context(res), draft, `${recipient.username} is not accepting private messages from you.`),
+        403,
+      );
     if (!limits.message(`user:${user.id}`))
       return render(
         res,
@@ -126,6 +139,39 @@ export const messageRoutes = ({ db, limits }: Deps): Router => {
     });
     setFlash(req, res, 'message-sent');
     res.redirect(303, '/messages/sent');
+  });
+
+  router.get('/messages/blocked', (_req, res) => {
+    render(res, blockedPage(context(res), listBlocked(db, signedIn(res).id)));
+  });
+
+  router.post('/messages/blocked', (req, res) => {
+    const user = signedIn(res);
+    const name = oneLine(field(req, 'username')).slice(0, 50);
+    const other = name ? findUserByName(db, name) : undefined;
+    const refuse = (error: string) =>
+      render(res, blockedPage(context(res), listBlocked(db, user.id), error, name), 400);
+    if (!other) return refuse(`There is no member here called "${name}".`);
+    if (other.id === user.id) return refuse('You cannot block yourself.');
+    if (other.role !== 'member')
+      return refuse(
+        'Moderators and administrators cannot be blocked. If one is bothering you, report it to an administrator.',
+      );
+    blockUser(db, user.id, other.id);
+    setFlash(req, res, 'blocked');
+    const next = field(req, 'next');
+    res.redirect(303, next ? safeNext(next) : '/messages/blocked');
+  });
+
+  router.post('/messages/blocked/:id/delete', (req, res) => {
+    const user = signedIn(res);
+    const id = parseId(req.params.id);
+    const other = id === null ? undefined : findUserById(db, id);
+    if (!other) return renderError(res, 404, 'That member does not exist.');
+    unblockUser(db, user.id, other.id);
+    setFlash(req, res, 'unblocked');
+    const next = field(req, 'next');
+    res.redirect(303, next ? safeNext(next) : '/messages/blocked');
   });
 
   router.get('/messages/:id', (req, res) => {

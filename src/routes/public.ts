@@ -8,6 +8,7 @@ import {
   findPost,
   findThread,
   findUserById,
+  hasBlocked,
   indexVersion,
   isSubscribed,
   listForumSummaries,
@@ -144,7 +145,9 @@ export const publicRoutes = ({ db, presence }: Deps): Router => {
     const id = parseId(req.params.id);
     const member = id === null ? undefined : findUserById(db, id);
     if (!member) return renderError(res, 404, 'That member does not exist.');
-    render(res, memberPage(context(res), member, claimedMemberOf(db, member.id)));
+    const viewer = currentUser(res);
+    const blocked = viewer && viewer.id !== member.id ? hasBlocked(db, viewer.id, member.id) : null;
+    render(res, memberPage(context(res), member, claimedMemberOf(db, member.id), blocked));
   });
 
   router.get('/search', (req, res) => {

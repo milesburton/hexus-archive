@@ -526,10 +526,20 @@ ${memberTabs('live')}
 ${pagination('/members', members.page, members.pages, 'Member pages')}`,
 });
 
+const blockForm = (ctx: Context, member: User, blocked: boolean | null): Html => {
+  if (blocked === null || member.role !== 'member') return html``;
+  const next = `/member/${member.id}`;
+  return blocked
+    ? html`<form method="post" action="/messages/blocked/${member.id}/delete">${csrfField(ctx)}<input type="hidden" name="next" value="${next}"><button class="btn-small" type="submit">Unblock ${member.username}</button></form>`
+    : html`<form method="post" action="/messages/blocked">${csrfField(ctx)}<input type="hidden" name="username" value="${member.username}"><input type="hidden" name="next" value="${next}"><button class="btn-small" type="submit">Block ${member.username} from messaging you</button></form>`;
+};
+
 export const memberPage = (
   ctx: Context,
   member: User,
   original: { readonly id: number; readonly username: string; readonly post_count: number } | undefined,
+  /** Whether the viewer has blocked this member; null for guests and on your own page. */
+  blocked: boolean | null = null,
 ): PageSpec => ({
   title: member.username,
   nav: 'members',
@@ -559,7 +569,7 @@ export const memberPage = (
     ctx.user?.id === member.id
       ? html`<p class="panel"><a href="/account/profile">Edit your profile</a></p>`
       : ctx.user && member.banned_at === null
-        ? html`<p class="panel"><a href="/messages/new?to=${encodeURIComponent(member.username)}">Send ${member.username} a private message</a></p>`
+        ? html`<div class="panel member-actions"><a href="/messages/new?to=${encodeURIComponent(member.username)}">Send ${member.username} a private message</a>${blockForm(ctx, member, blocked)}</div>`
         : ''
   }
   ${

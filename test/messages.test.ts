@@ -123,3 +123,59 @@ describe('private messages', () => {
     expect((await alice.get('/messages/new?to=bob')).text).toContain('value="bob"');
   });
 });
+
+describe('blocking members', () => {
+  it('stops their messages, hides earlier ones, and can be undone', async () => {
+    await send(bob, { to: 'alice', subject: 'Before', body: 'Sent before the block' });
+    expect((await alice.get('/messages')).text).toContain('Private messages: 1 unread');
+
+    const block = await post(alice, '/messages/blocked', { username: 'BOB' }, '/messages/blocked');
+    expect(block.status).toBe(303);
+    expect(block.headers.location).toBe('/messages/blocked');
+    const list = await alice.get('/messages/blocked');
+    expect(list.text).toContain(`href="/member/${bobId}">bob</a>`);
+
+    const inbox = await alice.get('/messages');
+    expect(inbox.text).not.toContain('Before');
+    expect(inbox.text).not.toContain('unread');
+
+    const refused = await send(bob, { to: 'alice', subject: 'After', body: 'Let me in' });
+    expect(refused.status).toBe(403);
+    expect(refused.text).toContain('alice is not accepting private messages from you.');
+    expect(refused.text).toContain('Let me in');
+    expect(listMessages(db, aliceId, 'inbox', 1).total).toBe(0);
+
+    // Alice can still write to Bob: a block only works one way.
+    expect((await send(alice, { to: 'bob', subject: 'One way', body: 'x' })).status).toBe(303);
+
+    const unblock = await post(alice, `/messages/blocked/${bobId}/delete`, {}, '/messages/blocked');
+    expect(unblock.status).toBe(303);
+    expect((await alice.get('/messages')).text).toContain('Before');
+    expect((await send(bob, { to: 'alice', subject: 'After', body: 'Hello again' })).status).toBe(303);
+  });
+
+  it('refuses unknown names, yourself and staff, who can always reach members', async () => {
+    const unknown = await post(alice, '/messages/blocked', { username: 'nobody' }, '/messages/blocked');
+    expect(unknown.status).toBe(400);
+    expect(unknown.text).toContain('no member here called');
+    expect(
+      (await post(alice, '/messages/blocked', { username: 'alice' }, '/messages/blocked')).text,
+    ).toContain('cannot block yourself');
+    await addUser(db, 'mod', 'moderator');
+    const staff = await post(alice, '/messages/blocked', { username: 'mod' }, '/messages/blocked');
+    expect(staff.status).toBe(400);
+    expect(staff.text).toContain('cannot be blocked');
+    expect((await post(alice, '/messages/blocked/9999/delete', {}, '/messages/blocked')).status).toBe(404);
+  });
+
+  it('works from the member page and returns there', async () => {
+    const page = await alice.get(`/member/${bobId}`);
+    expect(page.text).toContain('Block bob from messaging you');
+    const next = `/member/${bobId}`;
+    const res = await post(alice, '/messages/blocked', { username: 'bob', next }, next);
+    expect(res.headers.location).toBe(next);
+    expect((await alice.get(next)).text).toContain('Unblock bob');
+    expect((await alice.get(`/member/${aliceId}`)).text).not.toContain('Block alice');
+    expect((await request(app).get(next)).text).not.toContain('Block bob');
+  });
+});

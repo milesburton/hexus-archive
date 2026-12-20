@@ -243,7 +243,8 @@ export const findSessionUser = (db: Db, sessionId: string): User | undefined =>
               u.location, u.about, u.signature,
               (SELECT updated_at FROM avatars WHERE avatars.user_id = u.id) AS avatar_at,
               (SELECT COUNT(*) FROM private_messages m
-                WHERE m.recipient_id = u.id AND m.read_at IS NULL AND m.deleted_by_recipient = 0) AS unread_messages,
+                WHERE m.recipient_id = u.id AND m.read_at IS NULL AND m.deleted_by_recipient = 0
+                  AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.user_id = m.recipient_id AND b.blocked_id = m.sender_id)) AS unread_messages,
               (SELECT COUNT(*) ${SUBSCRIPTION_JOINS}
                 WHERE ts.user_id = u.id AND ${SUBSCRIPTION_UPDATED}) AS subscription_updates
        FROM sessions s JOIN users u ON u.id = s.user_id
@@ -317,7 +318,8 @@ export const sendMessage = (
 export type Box = 'inbox' | 'sent';
 
 const BOX_WHERE: Readonly<Record<Box, string>> = {
-  inbox: 'm.recipient_id = ? AND m.deleted_by_recipient = 0',
+  // Messages from blocked members stay out of the inbox (and come back if they are unblocked).
+  inbox: `m.recipient_id = ? AND m.deleted_by_recipient = 0 AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.user_id = m.recipient_id AND b.blocked_id = m.sender_id)`,
   sent: 'm.sender_id = ? AND m.deleted_by_sender = 0',
 };
 
@@ -350,6 +352,32 @@ export const markMessageRead = (db: Db, id: number, recipientId: number, t: numb
     'UPDATE private_messages SET read_at = ? WHERE id = ? AND recipient_id = ? AND read_at IS NULL',
   ).run(t, id, recipientId);
 };
+
+export type BlockedMember = { readonly id: number; readonly username: string; readonly created_at: number };
+
+export const blockUser = (db: Db, userId: number, blockedId: number, t: number = now()): void => {
+  db.prepare('INSERT OR IGNORE INTO user_blocks (user_id, blocked_id, created_at) VALUES (?, ?, ?)').run(
+    userId,
+    blockedId,
+    t,
+  );
+};
+
+export const unblockUser = (db: Db, userId: number, blockedId: number): void => {
+  db.prepare('DELETE FROM user_blocks WHERE user_id = ? AND blocked_id = ?').run(userId, blockedId);
+};
+
+export const hasBlocked = (db: Db, userId: number, otherId: number): boolean =>
+  db.prepare('SELECT 1 FROM user_blocks WHERE user_id = ? AND blocked_id = ?').get(userId, otherId) !==
+  undefined;
+
+export const listBlocked = (db: Db, userId: number): readonly BlockedMember[] =>
+  db
+    .prepare(
+      `SELECT u.id, u.username, b.created_at FROM user_blocks b JOIN users u ON u.id = b.blocked_id
+       WHERE b.user_id = ? ORDER BY u.username COLLATE NOCASE`,
+    )
+    .all(userId) as BlockedMember[];
 
 /** Removes the message from this member's box, and from the database once both sides have. */
 export const deleteMessageFor = (db: Db, id: number, userId: number): void => {

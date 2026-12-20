@@ -226,6 +226,8 @@ export const CSS = `
   .search-options .btn { margin-top: 0; }
   .search-form .hint { margin: 0; }
   label.check { font-size: 0.8125rem; display: inline-flex; gap: 6px; align-items: center; }
+  .member-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .member-actions form { margin: 0; }
   .thread-tools { display: flex; gap: 10px; align-items: center; justify-content: flex-end; padding: 4px 10px; font-size: 0.75rem; color: #4a5866; background: #e8eef5; border-bottom: 1px solid #c9d4e1; }
   dl.pm-meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 0.8125rem; background: #e8eef5; border-bottom: 1px solid #c9d4e1; }
   dl.pm-meta dt { font-weight: bold; color: #4a5866; }

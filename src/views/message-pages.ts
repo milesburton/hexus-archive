@@ -1,19 +1,20 @@
 import { type Html, html } from '../html.ts';
 import type { Page, PrivateMessage } from '../model.ts';
-import { type Box, MESSAGE_LIMITS } from '../repo.ts';
+import { type BlockedMember, type Box, MESSAGE_LIMITS } from '../repo.ts';
 import { formError, pagination, plural, postBody, time } from './components.ts';
 import { type Context, csrfField, type PageSpec } from './layout.ts';
 
 const MESSAGES_CRUMB = { label: 'Private messages', href: '/messages' } as const;
 
-const boxTabs = (current: Box | 'new'): Html => {
-  const tab = (key: Box | 'new', href: string, label: string): Html =>
+const boxTabs = (current: Box | 'new' | 'blocked'): Html => {
+  const tab = (key: Box | 'new' | 'blocked', href: string, label: string): Html =>
     current === key ? html`<span aria-current="page">${label}</span>` : html`<a href="${href}">${label}</a>`;
   return html`<nav class="tabs" aria-label="Message folders">
   <ul>
     <li>${tab('inbox', '/messages', 'Inbox')}</li>
     <li>${tab('sent', '/messages/sent', 'Sent')}</li>
     <li>${tab('new', '/messages/new', 'New message')}</li>
+    <li>${tab('blocked', '/messages/blocked', 'Blocked members')}</li>
   </ul>
 </nav>`;
 };
@@ -106,6 +107,52 @@ ${boxTabs('new')}
     <textarea id="pm-body" name="body" required maxlength="${MESSAGE_LIMITS.body}" aria-describedby="pm-body-hint">${draft.body}</textarea>
     <p class="hint" id="pm-body-hint">Up to ${MESSAGE_LIMITS.body.toLocaleString('en-GB')} characters. Start a line with "&gt; " to quote.</p>
     <button class="btn" type="submit">Send message</button>
+  </form>
+</div>`,
+});
+
+export const blockedPage = (
+  ctx: Context,
+  blocked: readonly BlockedMember[],
+  error: string | null = null,
+  name = '',
+): PageSpec => ({
+  title: 'Blocked members',
+  crumbs: [MESSAGES_CRUMB, { label: 'Blocked members' }],
+  body: html`
+${boxTabs('blocked')}
+<section class="block" aria-labelledby="blocked-title">
+  <div class="blockhead">
+    <h1 id="blocked-title" class="blockhead-title">Blocked members</h1>
+    <span class="sub">${plural(blocked.length, 'member')}</span>
+  </div>
+  <p class="panel">Blocked members cannot send you private messages, and messages they sent before are
+  hidden from your inbox until you unblock them. They are not told. Moderators and administrators
+  cannot be blocked, so notices from the staff always reach you.</p>
+  <table class="threads">
+    <thead><tr><th scope="col">Member</th><th scope="col">Blocked</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+    <tbody>
+    ${
+      blocked.length === 0
+        ? html`<tr><td colspan="3" class="empty">You have not blocked anyone.</td></tr>`
+        : blocked.map(
+            (b, i) => html`<tr class="${i % 2 ? 'alt2' : 'alt1'}">
+      <td><a href="/member/${b.id}">${b.username}</a></td>
+      <td>${time(b.created_at)}</td>
+      <td><form method="post" action="/messages/blocked/${b.id}/delete">${csrfField(ctx)}<button class="btn-small" type="submit">Unblock<span class="visually-hidden"> ${b.username}</span></button></form></td>
+    </tr>`,
+          )
+    }
+    </tbody>
+  </table>
+</section>
+<div class="authform">
+  <h2>Block a member</h2>
+  <form method="post" action="/messages/blocked">${csrfField(ctx)}
+    ${formError(error)}
+    <label for="block-name">User name</label>
+    <input id="block-name" type="text" name="username" required maxlength="50" autocomplete="off" value="${name}">
+    <button class="btn" type="submit">Block</button>
   </form>
 </div>`,
 });

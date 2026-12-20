@@ -7,6 +7,7 @@ import type { Db } from '../src/db.ts';
 import { refreshArchiveMembers, requestClaim } from '../src/members.ts';
 import {
   addReply,
+  blockUser,
   createForum,
   createReport,
   createThread,
@@ -64,6 +65,7 @@ beforeAll(async () => {
   if (!admin) throw new Error('no admin');
   sendMessage(db, { senderId: alice.id, recipientId: admin.id, subject: 'Hello', body: 'Hi\n> quoted' });
   sendMessage(db, { senderId: admin.id, recipientId: alice.id, subject: 'Re: Hello', body: 'Hi back' });
+  blockUser(db, admin.id, await addUser(db, 'dave'));
   staff = await loginAs(app, 'admin');
 });
 
@@ -125,6 +127,7 @@ describe('accessibility (axe, WCAG 2.2 AA)', () => {
     '/messages/new?reply=1',
     '/messages/1',
     '/messages/2',
+    '/messages/blocked',
     '/subscriptions',
   ])('%s has no violations for staff', async (path) => {
     expect(await audit((await staff.get(path)).text)).toEqual([]);
