@@ -30,6 +30,18 @@ export type ForumSummary = Forum & {
   readonly thread_count: number;
   readonly post_count: number;
   readonly last_post_at: number | null;
+  readonly last_thread_id: number | null;
+  readonly last_thread_title: string | null;
+  readonly last_post_author: string | null;
+};
+
+export type SiteTotals = {
+  readonly members: number;
+  readonly threads: number;
+  readonly posts: number;
+  readonly original_members: number;
+  readonly newest_member_id: number | null;
+  readonly newest_member: string | null;
 };
 
 export type Thread = {

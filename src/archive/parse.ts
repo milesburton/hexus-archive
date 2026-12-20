@@ -222,6 +222,11 @@ export const messageToText = (fragment: string): string => {
 export const decodeEntities = (text: string): string => cheerio.load(`<p>${text}</p>`)('p').text();
 
 const SITE_PREFIX = /^\s*HEXUS\.community\s*-\s*/i;
+const SITE_SUFFIX = /\s+-\s+HEXUS\.community discussion forums\s*$/i;
+
+/** A thread title from a page's <title>, without the site's name before or after it. */
+export const stripSiteName = (title: string): string =>
+  title.replace(SITE_PREFIX, '').replace(SITE_SUFFIX, '').trim();
 
 const findThreadId = (html: string): number | null => {
   const m =
@@ -308,9 +313,7 @@ export const parseThreadPage = (html: string, snapshot: string): ParseResult => 
   const pageText = $('td.vbmenu_control')
     .text()
     .match(/Page (\d+) of (\d+)/);
-  const title = decodeEntities($('title').first().html() ?? '')
-    .replace(SITE_PREFIX, '')
-    .trim();
+  const title = stripSiteName(decodeEntities($('title').first().html() ?? ''));
   return {
     kind: 'thread',
     threadId,

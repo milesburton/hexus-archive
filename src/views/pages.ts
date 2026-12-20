@@ -9,6 +9,7 @@ import type {
   PostWithAuthor,
   ReportView,
   SearchHit,
+  SiteTotals,
   Thread,
   ThreadWithForum,
   User,
@@ -16,34 +17,74 @@ import type {
 import { ROLES } from '../model.ts';
 import { canBan, canChangeRole, canDeletePost, canEditPost, canReport, isModerator } from '../permissions.ts';
 import { POSTS_PER_PAGE, SNIPPET_MARKS } from '../repo.ts';
-import { formError, monthYear, pagination, plural, postBody, roleBadge, time } from './components.ts';
+import { avatarHref } from './avatar.ts';
+import {
+  formError,
+  monthYear,
+  pagination,
+  plural,
+  postBody,
+  rankBadge,
+  roleBadge,
+  time,
+} from './components.ts';
+import { BOARD_LABELS, boardIcon, boardState, THREAD_LABELS, threadIcon, threadState } from './icons.ts';
 import { type Context, csrfField, type PageSpec } from './layout.ts';
 import { claimsSection, memberTabs } from './member-pages.ts';
 
 // Forum index
 
+const lastPost = (f: ForumSummary): Html =>
+  f.last_thread_id !== null && f.last_post_at !== null
+    ? html`<a class="last-title" href="/thread/${f.last_thread_id}">${f.last_thread_title}</a>
+        <div class="thread-meta">${f.last_post_author ? html`by ${f.last_post_author}, ` : ''}${time(f.last_post_at)}</div>`
+    : html`<span class="thread-meta">Never</span>`;
+
+const statsBlock = (totals: SiteTotals, ctx: Context): Html => html`
+<section class="block" aria-labelledby="whats-on">
+  <h2 class="blockhead" id="whats-on">What's going on?</h2>
+  <h3 class="thead">Statistics</h3>
+  <div class="panel">
+    <p>Threads: <strong>${totals.threads.toLocaleString('en-GB')}</strong> ·
+      Posts: <strong>${totals.posts.toLocaleString('en-GB')}</strong> ·
+      Members here: <strong>${totals.members.toLocaleString('en-GB')}</strong> ·
+      <a href="/members/archive">Original members</a> recovered: <strong>${totals.original_members.toLocaleString('en-GB')}</strong></p>
+    ${
+      totals.newest_member_id !== null
+        ? html`<p>Welcome to our newest member, <a href="/member/${totals.newest_member_id}">${totals.newest_member}</a>.</p>`
+        : ''
+    }
+    ${ctx.user ? '' : html`<p>Were you on the old Hexus forums? <a href="/register">Register</a> and claim your old name.</p>`}
+  </div>
+  <h3 class="thead">Icon legend</h3>
+  <ul class="legend">
+    ${(['active', 'quiet', 'archive'] as const).map((s) => html`<li>${boardIcon(s)} ${BOARD_LABELS[s]}</li>`)}
+  </ul>
+</section>`;
+
 export const indexPage = (
   forums: readonly ForumSummary[],
-  totals: { readonly members: number; readonly threads: number; readonly posts: number },
+  totals: SiteTotals,
   ctx: Context,
+  nowUnix = Math.floor(Date.now() / 1000),
 ): PageSpec => {
   const categories = [...new Set(forums.map((f) => f.category))];
   const table = (category: string, i: number): Html => html`
 <section class="block" aria-labelledby="cat-${i}">
   <h2 class="blockhead" id="cat-${i}">${category}</h2>
-  <table>
-    <thead><tr><th scope="col">Forum</th><th scope="col" class="num">Threads</th><th scope="col" class="num">Posts</th><th scope="col" class="hide-narrow">Last post</th></tr></thead>
+  <table class="boards">
+    <thead><tr><th scope="col" class="icon-col"><span class="visually-hidden">Status</span></th><th scope="col">Forum</th><th scope="col" class="hide-narrow last-col">Last post</th><th scope="col" class="num">Threads</th><th scope="col" class="num">Posts</th></tr></thead>
     <tbody>
     ${forums
       .filter((f) => f.category === category)
       .map(
         (f, j) => html`<tr class="${j % 2 === 0 ? 'alt1' : 'alt2'}">
-      <td><span class="forum-icon" aria-hidden="true">${f.is_archive ? '📜' : '💬'}</span>
-        <a class="forum-name" href="/forum/${f.id}">${f.name}</a>
+      <td class="icon-col">${boardIcon(boardState(f.is_archive === 1, f.last_post_at, nowUnix))}</td>
+      <td><a class="forum-name" href="/forum/${f.id}">${f.name}</a>
         <div class="forum-desc">${f.description}</div></td>
+      <td class="hide-narrow last-col">${lastPost(f)}</td>
       <td class="num">${f.thread_count.toLocaleString('en-GB')}</td>
       <td class="num">${f.post_count.toLocaleString('en-GB')}</td>
-      <td class="thread-meta hide-narrow">${time(f.last_post_at)}</td>
     </tr>`,
       )}
     </tbody>
@@ -54,48 +95,60 @@ export const indexPage = (
     nav: 'forums',
     body: html`<h1 class="visually-hidden">Hexus Archive forums</h1>
 ${categories.map(table)}
-<p class="summary">${plural(totals.members, 'member')} · ${plural(totals.threads, 'thread')} · ${plural(totals.posts, 'post')}
-${ctx.user ? '' : html` · <a href="/register">Register to post</a>`}</p>`,
+${statsBlock(totals, ctx)}`,
   };
 };
 
 // Thread list
 
-export const forumPage = (forum: Forum, threads: Page<Thread>, canStart: boolean): PageSpec => ({
+export const forumPage = (
+  forum: Forum,
+  threads: Page<Thread>,
+  canStart: boolean,
+  nowUnix = Math.floor(Date.now() / 1000),
+): PageSpec => ({
   title: threads.page > 1 ? `${forum.name} (page ${threads.page})` : forum.name,
   nav: 'forums',
   crumbs: [{ label: forum.name }],
   body: html`
+${canStart ? html`<div class="actions-row"><a class="btn" href="/forum/${forum.id}/new-thread">Post new thread</a></div>` : ''}
 <section class="block" aria-labelledby="forum-title">
   <div class="blockhead">
     <h1 id="forum-title" class="blockhead-title">${forum.name}</h1>
-    ${canStart ? html`<a class="btn-new" href="/forum/${forum.id}/new-thread">New thread</a>` : ''}
+    <span class="sub">${plural(threads.total, 'thread')}</span>
   </div>
-  ${forum.description ? html`<p class="notice">${forum.description}</p>` : ''}
+  ${forum.description && !forum.description.startsWith('Recovered from') ? html`<p class="notice">${forum.description}</p>` : ''}
   ${forum.is_archive ? html`<p class="notice">Recovered from the original Hexus.net forums. Read-only.</p>` : ''}
-  <table>
-    <thead><tr><th scope="col">Thread</th><th scope="col" class="num">Replies</th><th scope="col" class="hide-narrow">Last post</th></tr></thead>
+  <table class="threads">
+    <thead><tr><th scope="col" class="icon-col"><span class="visually-hidden">Status</span></th><th scope="col">Thread / Thread starter</th><th scope="col" class="hide-narrow last-col">Last post</th><th scope="col" class="num">Replies</th></tr></thead>
     <tbody>
     ${
       threads.items.length === 0
-        ? html`<tr><td colspan="3" class="empty">No threads yet.</td></tr>`
+        ? html`<tr><td colspan="4" class="empty">No threads yet.</td></tr>`
         : threads.items.map(
             (t, i) => html`<tr class="${i % 2 === 0 ? 'alt1' : 'alt2'}">
+      <td class="icon-col">${threadIcon(threadState(t, nowUnix))}</td>
       <td>
         ${t.is_sticky ? html`<span class="badge badge-sticky">Sticky</span>` : ''}
         ${t.is_locked ? html`<span class="badge badge-archived">Locked</span>` : ''}
         <a class="thread-title" href="/thread/${t.id}">${t.title}</a>
-        <div class="thread-meta">Started by ${t.author}, ${time(t.created_at)}</div>
+        <div class="thread-meta">${t.author}, ${time(t.created_at)}</div>
       </td>
+      <td class="thread-meta hide-narrow last-col">${time(t.last_post_at)}</td>
       <td class="num">${t.reply_count.toLocaleString('en-GB')}</td>
-      <td class="thread-meta hide-narrow">${time(t.last_post_at)}</td>
     </tr>`,
           )
     }
     </tbody>
   </table>
 </section>
-${pagination(`/forum/${forum.id}`, threads.page, threads.pages, 'Thread pages')}`,
+${pagination(`/forum/${forum.id}`, threads.page, threads.pages, 'Thread pages')}
+<section class="block legend-block" aria-labelledby="thread-legend">
+  <h2 class="thead" id="thread-legend">Icon legend</h2>
+  <ul class="legend">
+    ${(['active', 'quiet', 'hot', 'sticky', 'locked'] as const).map((s) => html`<li>${threadIcon(s)} ${THREAD_LABELS[s]}</li>`)}
+  </ul>
+</section>`,
 });
 
 // Thread view
@@ -140,6 +193,61 @@ const modTools = (ctx: Context, thread: ThreadWithForum, forums: readonly Forum[
 </div>`
     : html``;
 
+const authorName = (p: PostWithAuthor): Html =>
+  p.user_id
+    ? html`<a class="username" id="post-${p.id}-author" href="/member/${p.user_id}">${p.author}</a>`
+    : p.archive_member_id
+      ? html`<a class="username" id="post-${p.id}-author" href="/members/archive/${p.archive_member_id}">${p.author}</a>`
+      : html`<span class="username" id="post-${p.id}-author">${p.author}</span>`;
+
+const authorDetails = (p: PostWithAuthor): Html => {
+  if (p.user_id !== null && p.author_post_count !== null) {
+    return html`<dl class="userstats">
+      ${p.author_joined_at !== null ? html`<dt>Join date</dt><dd>${monthYear(p.author_joined_at)}</dd>` : ''}
+      <dt>Posts</dt><dd>${p.author_post_count.toLocaleString('en-GB')}</dd></dl>`;
+  }
+  if (p.archive_member_id !== null && p.archive_post_count !== null) {
+    return html`<dl class="userstats">
+      ${p.archive_first_post_at !== null ? html`<dt>Posting since</dt><dd>${monthYear(p.archive_first_post_at)}</dd>` : ''}
+      <dt>Posts recovered</dt><dd>${p.archive_post_count.toLocaleString('en-GB')}</dd></dl>
+      ${p.archive_claimed_by !== null ? html`<div class="post-count-sm"><a href="/member/${p.archive_claimed_by}">Back here now</a></div>` : ''}`;
+  }
+  return html``;
+};
+
+const postbit = (
+  ctx: Context,
+  thread: ThreadWithForum,
+  p: PostWithAuthor,
+  number: number,
+  i: number,
+  firstPostId: number | null,
+): Html => {
+  const posts = p.user_id !== null ? p.author_post_count : p.archive_post_count;
+  return html`
+  <article class="postbit ${i % 2 === 0 ? 'alt1' : 'alt2'}" id="post-${p.id}" aria-labelledby="post-${p.id}-author">
+    <div class="posthead">
+      <span>${time(p.created_at)}</span>
+      <a href="/post/${p.id}" aria-label="Link to post ${number}">#${number}</a>
+    </div>
+    <div class="postrow">
+      <div class="userinfo">
+        ${authorName(p)}
+        ${p.author_role === 'admin' || p.author_role === 'moderator' ? roleBadge(p.author_role, false) : ''}
+        ${posts !== null ? rankBadge(posts) : ''}
+        ${p.is_archived === 1 ? roleBadge(null, true) : ''}
+        <img class="avatar" src="${avatarHref(p.author)}" alt="" width="80" height="80" loading="lazy">
+        ${authorDetails(p)}
+      </div>
+      <div class="postbody">
+        <div class="postcontent">${postBody(p.body)}</div>
+        ${p.edited_at ? html`<p class="edited">Last edited ${time(p.edited_at)}</p>` : ''}
+        ${postActions(ctx, p, thread, p.id === firstPostId)}
+      </div>
+    </div>
+  </article>`;
+};
+
 export const threadPage = (
   ctx: Context,
   thread: ThreadWithForum,
@@ -166,41 +274,7 @@ export const threadPage = (
     <h1 id="thread-title" class="blockhead-title">${thread.title}</h1>
     <span class="sub">${thread.forum_name} · ${plural(posts.total, 'post')}</span>
   </div>
-  ${posts.items.map(
-    (p, i) => html`
-  <article class="postbit ${i % 2 === 0 ? 'alt1' : 'alt2'}" id="post-${p.id}" aria-labelledby="post-${p.id}-author">
-    <div class="userinfo">
-      <div class="avatar-ph" aria-hidden="true">👤</div>
-      <div>
-        ${
-          p.user_id
-            ? html`<a class="username" id="post-${p.id}-author" href="/member/${p.user_id}">${p.author}</a>`
-            : p.archive_member_id
-              ? html`<a class="username" id="post-${p.id}-author" href="/members/archive/${p.archive_member_id}">${p.author}</a>`
-              : html`<span class="username" id="post-${p.id}-author">${p.author}</span>`
-        }
-        ${roleBadge(p.author_role, p.is_archived === 1)}
-        ${p.author_post_count !== null ? html`<div class="post-count-sm">${plural(p.author_post_count, 'post')}</div>` : ''}
-        ${
-          p.archive_member_id !== null && p.archive_post_count !== null
-            ? html`<div class="post-count-sm">${plural(p.archive_post_count, 'post')} recovered</div>
-        ${p.archive_first_post_at !== null ? html`<div class="post-count-sm">Posting since ${monthYear(p.archive_first_post_at)}</div>` : ''}
-        ${p.archive_claimed_by !== null ? html`<div class="post-count-sm"><a href="/member/${p.archive_claimed_by}">Back here now</a></div>` : ''}`
-            : ''
-        }
-      </div>
-    </div>
-    <div class="postbody">
-      <div class="posthead">
-        <span>${time(p.created_at)}</span>
-        <a href="/post/${p.id}" aria-label="Link to post ${startIndex + i + 1}">#${startIndex + i + 1}</a>
-      </div>
-      <div class="postcontent">${postBody(p.body)}</div>
-      ${p.edited_at ? html`<p class="edited">Edited ${time(p.edited_at)}</p>` : ''}
-      ${postActions(ctx, p, thread, p.id === firstPostId)}
-    </div>
-  </article>`,
-  )}
+  ${posts.items.map((p, i) => postbit(ctx, thread, p, startIndex + i + 1, i, firstPostId))}
   ${modTools(ctx, thread, forums)}
 </section>
 ${pagination(`/thread/${thread.id}`, posts.page, posts.pages, 'Post pages')}

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { cachedBy } from '../cache.ts';
 import { claimedMemberOf } from '../members.ts';
 import { parsePage } from '../paging.ts';
 import { canReply, canStartThread, isModerator } from '../permissions.ts';
@@ -7,6 +8,7 @@ import {
   findPost,
   findThread,
   findUserById,
+  indexVersion,
   listForumSummaries,
   listForums,
   listMembers,
@@ -17,6 +19,7 @@ import {
   searchPosts,
   siteTotals,
 } from '../repo.ts';
+import { avatarSvg } from '../views/avatar.ts';
 import { CSS } from '../views/css.ts';
 import {
   aboutPage,
@@ -31,6 +34,10 @@ import { context, currentUser, type Deps, parseId, render, renderError } from '.
 
 export const publicRoutes = ({ db }: Deps): Router => {
   const router = Router();
+  const index = cachedBy(
+    () => indexVersion(db),
+    () => ({ forums: listForumSummaries(db), totals: siteTotals(db) }),
+  );
 
   router.get('/healthz', (_req, res) => {
     res.json({ ok: true });
@@ -41,7 +48,13 @@ export const publicRoutes = ({ db }: Deps): Router => {
   });
 
   router.get('/', (_req, res) => {
-    render(res, indexPage(listForumSummaries(db), siteTotals(db), context(res)));
+    const { forums, totals } = index();
+    render(res, indexPage(forums, totals, context(res)));
+  });
+
+  router.get('/avatar/:name', (req, res) => {
+    const name = req.params.name.slice(0, 60);
+    res.type('image/svg+xml').set('Cache-Control', 'public, max-age=86400').send(avatarSvg(name));
   });
 
   router.get('/forum/:id', (req, res) => {

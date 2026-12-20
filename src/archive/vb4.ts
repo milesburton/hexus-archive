@@ -7,6 +7,7 @@ import {
   type ParsedPost,
   type ParseResult,
   parseVbDate,
+  stripSiteName,
 } from './parse.ts';
 
 /**
@@ -73,7 +74,7 @@ const title = ($: cheerio.CheerioAPI): string =>
   clean(
     $('#pagetitle .threadtitle a').first().text() ||
       $('#pagetitle h1 a').first().text() ||
-      decodeEntities($('title').first().html() ?? ''),
+      stripSiteName(decodeEntities($('title').first().html() ?? '')),
   );
 
 const bodyWithHeading = (heading: string, text: string): string =>

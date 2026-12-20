@@ -55,7 +55,7 @@ beforeEach(async () => {
 describe('schema', () => {
   it('seeds the community boards and is safe to migrate twice', () => {
     expect(listForumSummaries(db).map((f) => f.name)).toContain('General Discussion');
-    expect(migrate(db)).toBe(6);
+    expect(migrate(db)).toBe(7);
     expect(listForumSummaries(db)).toHaveLength(5);
   });
 
@@ -76,7 +76,7 @@ describe('threads and posts', () => {
     expect(thread.reply_count).toBe(1);
     expect(listPosts(db, id, 1).items.map((p) => p.body)).toEqual(['First!', 'Welcome back']);
     expect(must(findUserById(db, alice.id)).post_count).toBe(1);
-    expect(siteTotals(db)).toEqual({ members: 2, threads: 1, posts: 2 });
+    expect(siteTotals(db)).toMatchObject({ members: 2, threads: 1, posts: 2 });
     expect(listForumSummaries(db).find((f) => f.id === 1)?.post_count).toBe(2);
   });
 

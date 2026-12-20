@@ -9,6 +9,7 @@ import type {
   ReportView,
   Role,
   SearchHit,
+  SiteTotals,
   Thread,
   ThreadWithForum,
   User,
@@ -250,17 +251,57 @@ export const purgeExpiredSessions = (db: Db): number =>
 
 // Forums
 
-export const listForumSummaries = (db: Db): readonly ForumSummary[] =>
-  db
-    .prepare(
-      `SELECT f.*,
-         (SELECT COUNT(*) FROM threads t WHERE t.forum_id = f.id AND t.deleted_at IS NULL) AS thread_count,
-         (SELECT COUNT(*) FROM posts p JOIN threads t ON t.id = p.thread_id
-            WHERE t.forum_id = f.id AND t.deleted_at IS NULL AND p.deleted_at IS NULL) AS post_count,
-         (SELECT MAX(t.last_post_at) FROM threads t WHERE t.forum_id = f.id AND t.deleted_at IS NULL) AS last_post_at
-       FROM forums f ORDER BY f.is_archive DESC, f.sort_order, f.name`,
-    )
-    .all() as ForumSummary[];
+type BoardCounts = {
+  forum_id: number;
+  thread_count: number;
+  post_count: number;
+  last_post_at: number | null;
+};
+
+export const listForumSummaries = (db: Db): readonly ForumSummary[] => {
+  // reply_count + 1 is a thread's live post count while it has any; threads with none count 0.
+  const counts = new Map(
+    (
+      db
+        .prepare(
+          `SELECT t.forum_id, COUNT(*) AS thread_count, MAX(t.last_post_at) AS last_post_at,
+             SUM(CASE WHEN EXISTS (SELECT 1 FROM posts p WHERE p.thread_id = t.id AND p.deleted_at IS NULL)
+                 THEN t.reply_count + 1 ELSE 0 END) AS post_count
+           FROM threads t WHERE t.deleted_at IS NULL GROUP BY t.forum_id`,
+        )
+        .all() as BoardCounts[]
+    ).map((c) => [c.forum_id, c]),
+  );
+  const lastThread = db.prepare(
+    'SELECT id, title FROM threads WHERE forum_id = ? AND deleted_at IS NULL ORDER BY last_post_at DESC, id DESC LIMIT 1',
+  );
+  const lastAuthor = db.prepare(
+    'SELECT author FROM posts WHERE thread_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
+  );
+  return listForums(db).map((f) => {
+    const c = counts.get(f.id);
+    const last = c ? (lastThread.get(f.id) as { id: number; title: string } | undefined) : undefined;
+    const author = last ? (lastAuthor.get(last.id) as { author: string } | undefined) : undefined;
+    return {
+      ...f,
+      thread_count: c?.thread_count ?? 0,
+      post_count: c?.post_count ?? 0,
+      last_post_at: c?.last_post_at ?? null,
+      last_thread_id: last?.id ?? null,
+      last_thread_title: last?.title ?? null,
+      last_post_author: author?.author ?? null,
+    };
+  });
+};
+
+/** Changes whenever this process writes or the importer adds posts: the key for caching the index. */
+export const indexVersion = (db: Db): string => {
+  const row = db.prepare('SELECT total_changes() AS c, (SELECT MAX(id) FROM posts) AS p').get() as {
+    c: number;
+    p: number | null;
+  };
+  return `${row.c}:${row.p ?? 0}`;
+};
 
 export const listForums = (db: Db): readonly Forum[] =>
   db.prepare('SELECT * FROM forums ORDER BY is_archive DESC, sort_order, name').all() as Forum[];
@@ -554,13 +595,14 @@ export const searchPosts = (db: Db, input: string, requested: number): Page<Sear
   return { items, page: w.page, pages: w.pages, total };
 };
 
-export const siteTotals = (
-  db: Db,
-): { readonly members: number; readonly threads: number; readonly posts: number } =>
+export const siteTotals = (db: Db): SiteTotals =>
   db
     .prepare(
       `SELECT (SELECT COUNT(*) FROM users) AS members,
               (SELECT COUNT(*) FROM threads WHERE deleted_at IS NULL) AS threads,
-              (SELECT COUNT(*) FROM posts WHERE deleted_at IS NULL) AS posts`,
+              (SELECT COUNT(*) FROM posts WHERE deleted_at IS NULL) AS posts,
+              (SELECT COUNT(*) FROM archive_members) AS original_members,
+              (SELECT id FROM users WHERE banned_at IS NULL ORDER BY joined_at DESC, id DESC LIMIT 1) AS newest_member_id,
+              (SELECT username FROM users WHERE banned_at IS NULL ORDER BY joined_at DESC, id DESC LIMIT 1) AS newest_member`,
     )
-    .get() as { members: number; threads: number; posts: number };
+    .get() as SiteTotals;

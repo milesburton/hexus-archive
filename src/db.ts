@@ -180,6 +180,11 @@ const MIGRATIONS: readonly string[] = [
     created_at)
   WHERE created_at < 946684800;
   `,
+  // Titles taken from a page's <title> kept the site's name on the end.
+  `
+  UPDATE threads SET title = rtrim(substr(title, 1, length(title) - length(' - HEXUS.community discussion forums')))
+  WHERE title LIKE '% - HEXUS.community discussion forums';
+  `,
 ];
 
 export const migrate = (db: Db): number => {

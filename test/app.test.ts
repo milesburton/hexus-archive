@@ -104,7 +104,7 @@ describe('registration and login', () => {
     expect(res.status).toBe(303);
     const home = await agent.get('/');
     expect(home.text).toContain('Welcome! Your account is ready.');
-    expect(home.text).toContain('Logged in as');
+    expect(home.text).toContain('Welcome back');
     expect(findUserByName(db, 'new hexite')?.role).toBe('member');
   });
 

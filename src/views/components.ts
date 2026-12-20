@@ -12,6 +12,15 @@ const DATE_FORMAT = new Intl.DateTimeFormat('en-GB', {
 
 export const formatDate = (unix: number): string => DATE_FORMAT.format(new Date(unix * 1000));
 
+const CLOCK = new Intl.DateTimeFormat('en-GB', {
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZone: 'Europe/London',
+});
+
+/** "14:32", UK time, for the footer's "the time now is". */
+export const clock = (unix: number): string => CLOCK.format(new Date(unix * 1000));
+
 export const time = (unix: number | null): Html =>
   unix === null
     ? html`never`
@@ -56,6 +65,30 @@ export const roleBadge = (role: Role | null, archived: boolean): Html => {
   if (role === 'admin') return html`<span class="role role-admin">Administrator</span>`;
   if (role === 'moderator') return html`<span class="role role-moderator">Moderator</span>`;
   return html`<span class="userrole">Member</span>`;
+};
+
+export type Rank = { readonly title: string; readonly pips: number };
+
+const RANKS: readonly (readonly [number, string])[] = [
+  [5000, 'Part of the Furniture'],
+  [2000, 'Forum Veteran'],
+  [500, 'Senior Member'],
+  [100, 'Member'],
+  [25, 'Regular'],
+  [0, 'Newcomer'],
+];
+
+/** The title and pips under a name, earned by post count. */
+export const rankFor = (posts: number): Rank => {
+  const i = RANKS.findIndex(([min]) => posts >= min);
+  const [, title] = RANKS[i] ?? [0, 'Newcomer'];
+  return { title, pips: RANKS.length - i };
+};
+
+export const rankBadge = (posts: number): Html => {
+  const rank = rankFor(posts);
+  return html`<div class="rank">${rank.title}</div>
+    <div class="pips" aria-hidden="true">${Array.from({ length: rank.pips }, () => html`<span class="pip"></span>`)}</div>`;
 };
 
 export const formError = (message: string | null | undefined): Html =>

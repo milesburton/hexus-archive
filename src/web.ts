@@ -140,7 +140,7 @@ export const sessionAndCsrf =
     next();
   };
 
-const GATE_EXEMPT = /^\/(account(\/|$)|logout$|assets\/|healthz$)/;
+const GATE_EXEMPT = /^\/(account(\/|$)|logout$|assets\/|avatar\/|healthz$)/;
 
 /**
  * Holds a signed-in member on their account pages until they have chosen their own password and,

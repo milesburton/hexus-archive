@@ -1,6 +1,9 @@
 import { type Html, html, raw } from '../html.ts';
 import type { User } from '../model.ts';
 import { isAdmin, isModerator } from '../permissions.ts';
+import { avatarHref } from './avatar.ts';
+import { clock } from './components.ts';
+import { LOGO_MARK } from './icons.ts';
 
 export const SITE_NAME = 'Hexus Archive @ MilesBurton.com';
 
@@ -29,12 +32,24 @@ export const csrfField = (ctx: Context): Html => html`<input type="hidden" name=
 const tab = (current: Nav, key: Nav, href: string, label: string): Html =>
   html`<li><a class="navtab" href="${href}"${current === key ? raw(' aria-current="page"') : ''}>${label}</a></li>`;
 
-const userBar = (ctx: Context): Html =>
+const userPanel = (ctx: Context, nav: Nav): Html =>
   ctx.user
-    ? html`Logged in as <a href="/member/${ctx.user.id}"><strong>${ctx.user.username}</strong></a>
-        <form class="inline-form" method="post" action="/logout">${csrfField(ctx)}
-          <button class="btn-small" type="submit">Log out</button></form>`
-    : html`<a href="/login">Log in</a> · <a href="/register">Register</a>`;
+    ? html`<div class="welcome">
+        <img class="welcome-avatar" src="${avatarHref(ctx.user.username)}" alt="" width="40" height="40">
+        <div>Welcome back, <a href="/member/${ctx.user.id}"><strong>${ctx.user.username}</strong></a>.
+          <div class="welcome-links"><a href="/account">Your account</a>
+            <form class="inline-form" method="post" action="/logout">${csrfField(ctx)}
+              <button class="link-button" type="submit">Log out</button></form></div></div>
+      </div>`
+    : nav === 'login'
+      ? html`<div class="welcome">Welcome, guest. <a href="/register">Register</a> to join in.</div>`
+      : html`<form class="quick-login" method="post" action="/login" aria-label="Log in">${csrfField(ctx)}
+        <label for="ql-user">User name</label><input id="ql-user" type="text" name="username" autocomplete="username" required>
+        <label for="ql-pass">Password</label><input id="ql-pass" type="password" name="password" autocomplete="current-password" required>
+        <button class="btn-small" type="submit">Log in</button>
+        <a class="ql-register" href="/register">Register</a>
+      </form>
+      <div class="ql-links"><a href="/login">Log in</a> · <a href="/register">Register</a></div>`;
 
 const breadcrumbs = (crumbs: readonly Crumb[]): Html => {
   const all: readonly Crumb[] = [{ label: 'Forums', href: '/' }, ...crumbs];
@@ -50,7 +65,7 @@ const flashBox = (flash: Flash | undefined): Html =>
     ? html`<div class="flash${flash.kind === 'error' ? ' flash-error' : ''}" role="${flash.kind === 'error' ? 'alert' : 'status'}">${flash.text}</div>`
     : html``;
 
-export const layout = (ctx: Context, spec: PageSpec): string => {
+export const layout = (ctx: Context, spec: PageSpec, nowUnix = Math.floor(Date.now() / 1000)): string => {
   const nav = spec.nav ?? '';
   return html`<!DOCTYPE html>
 <html lang="en-GB">
@@ -62,31 +77,26 @@ export const layout = (ctx: Context, spec: PageSpec): string => {
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to main content</a>
+<div id="page">
 <header id="header">
-  <div id="header-inner">
-    <div>
-      <a class="logo" href="/"><span>Hexus</span> Archive <small>@ MilesBurton.com</small></a>
-      <div class="header-tagline">Community Discussion Forums</div>
-    </div>
-    <div class="header-user">${userBar(ctx)}</div>
-  </div>
+  <a class="logo" href="/">${LOGO_MARK}<span class="logo-text"><span class="logo-name">Hexus Archive</span>
+    <span class="logo-tagline">Enthusiast forums, rescued and reopened</span></span></a>
+  <div class="header-user">${userPanel(ctx, nav)}</div>
 </header>
 <nav id="navbar" aria-label="Main">
-  <div id="navbar-inner">
-    <ul>
-      ${tab(nav, 'forums', '/', 'Forums')}
-      ${tab(nav, 'search', '/search', 'Search')}
-      ${tab(nav, 'members', '/members', 'Members')}
-      ${isModerator(ctx.user) ? tab(nav, 'moderation', '/mod', 'Moderation') : ''}
-      ${isAdmin(ctx.user) ? tab(nav, 'admin', '/admin', 'Admin') : ''}
-      ${ctx.user ? '' : tab(nav, 'register', '/register', 'Register')}
-    </ul>
-    <form class="nav-search" method="get" action="/search" role="search" aria-label="Quick search">
-      <label for="nav-q" class="visually-hidden">Search the forums</label>
-      <input id="nav-q" type="search" name="q" placeholder="Search…" value="${spec.search ?? ''}">
-      <button type="submit">Go</button>
-    </form>
-  </div>
+  <ul>
+    ${tab(nav, 'forums', '/', 'Forums')}
+    ${tab(nav, 'search', '/search', 'Search')}
+    ${tab(nav, 'members', '/members', 'Members')}
+    ${isModerator(ctx.user) ? tab(nav, 'moderation', '/mod', 'Moderation') : ''}
+    ${isAdmin(ctx.user) ? tab(nav, 'admin', '/admin', 'Admin') : ''}
+    ${ctx.user ? '' : tab(nav, 'register', '/register', 'Register')}
+  </ul>
+  <form class="nav-search" method="get" action="/search" role="search" aria-label="Quick search">
+    <label for="nav-q" class="visually-hidden">Search the forums</label>
+    <input id="nav-q" type="search" name="q" placeholder="Search…" value="${spec.search ?? ''}">
+    <button type="submit">Go</button>
+  </form>
 </nav>
 ${breadcrumbs(spec.crumbs ?? [])}
 <main id="main" tabindex="-1">
@@ -94,12 +104,11 @@ ${flashBox(ctx.flash)}
 ${spec.body}
 </main>
 <footer id="footer">
-  <div id="footer-inner">
-    ${SITE_NAME} · A community home for former Hexus.net forum members ·
-    Not affiliated with Hexus or its former owners ·
-    <a href="/about">About and removal requests</a>
-  </div>
+  <div class="footer-links"><a href="/">Forums</a> · <a href="/members">Members</a> · <a href="/search">Search</a> · <a href="/about">About and removal requests</a> · <a href="#main">Top</a></div>
+  <div class="footer-small">All times are UK time. The time now is ${clock(nowUnix)}.<br>
+    ${SITE_NAME} · A home for former Hexus.net forum members · Not affiliated with Hexus or its former owners</div>
 </footer>
+</div>
 </body>
 </html>`.__html;
 };
