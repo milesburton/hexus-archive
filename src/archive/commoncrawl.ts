@@ -1,5 +1,6 @@
 import { gunzipSync } from 'node:zlib';
 import { pageKey } from './cdx.ts';
+import { httpResponse } from './warc.ts';
 
 /**
  * Common Crawl: monthly-ish public crawls since 2008, each with a URL index. A record is read with
@@ -51,37 +52,11 @@ export const parseCcIndex = (crawl: string, text: string): readonly CcRecord[] =
       }
     });
 
-const dechunk = (body: Buffer): Buffer => {
-  const parts: Buffer[] = [];
-  let i = 0;
-  while (i < body.length) {
-    const eol = body.indexOf('\r\n', i);
-    if (eol < 0) break;
-    const size = Number.parseInt(body.subarray(i, eol).toString('latin1').split(';')[0] ?? '', 16);
-    if (!Number.isFinite(size) || size <= 0) break;
-    parts.push(body.subarray(eol + 2, eol + 2 + size));
-    i = eol + 2 + size + 2;
-  }
-  return Buffer.concat(parts);
-};
-
 /** Extracts the HTTP response body from one gzipped WARC response record. */
 export const warcBody = (record: Buffer): Buffer | null => {
   const warc = gunzipSync(record);
   const headersEnd = warc.indexOf('\r\n\r\n');
-  const httpEnd = headersEnd < 0 ? -1 : warc.indexOf('\r\n\r\n', headersEnd + 4);
-  if (httpEnd < 0) return null;
-  const httpHeaders = warc.subarray(headersEnd + 4, httpEnd).toString('latin1');
-  let body: Buffer = warc.subarray(httpEnd + 4);
-  if (/^transfer-encoding:\s*chunked/im.test(httpHeaders)) body = dechunk(body);
-  if (/^content-encoding:\s*(x-)?gzip/im.test(httpHeaders) && body[0] === 0x1f && body[1] === 0x8b) {
-    try {
-      body = gunzipSync(body);
-    } catch {
-      return null;
-    }
-  }
-  return body;
+  return headersEnd < 0 ? null : (httpResponse(warc.subarray(headersEnd + 4))?.body ?? null);
 };
 
 /** Keeps the largest copy of each page, preferring printable pages' 16 posts over nothing. */

@@ -7,7 +7,7 @@ import { isVb4Page, parseVb4Page } from './vb4.ts';
 
 /** One saved page from any source, ready to parse. */
 export type SavedPage = {
-  readonly source: 'wayback' | 'static' | 'cc';
+  readonly source: 'wayback' | 'static' | 'cc' | 'warc';
   /** Unique across sources: used to remember what has been imported. */
   readonly id: string;
   readonly file: string;
@@ -81,8 +81,23 @@ export const savedPages = (root: string): readonly SavedPage[] => {
         timestamp: timestamp ?? '',
       };
     });
+  // WARC files (ArchiveBot crawls): one entry per page, the last being the largest copy.
+  type Warc = { key: string; url: string; timestamp: string; file: string };
+  const warcLatest = new Map(
+    readJsonl<Warc>(path.join(root, 'warc', 'fetched.jsonl')).map((e) => [e.key, e]),
+  );
+  const warc = [...warcLatest.values()].map(
+    (e): SavedPage => ({
+      source: 'warc',
+      id: `warc/${e.file}`,
+      file: path.join(root, 'warc', 'raw', e.file),
+      url: e.url,
+      sourceUrl: `https://web.archive.org/web/${e.timestamp}/${e.url}`,
+      timestamp: e.timestamp,
+    }),
+  );
   // Wayback first: its vBulletin 3 pages carry real post numbers and author names.
-  return [...wayback, ...cc, ...staticPages];
+  return [...wayback, ...cc, ...warc, ...staticPages];
 };
 
 /** Picks the parser for the page's vBulletin version. */

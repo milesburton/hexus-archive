@@ -20,7 +20,7 @@ export const isPrintKey = (key: string): boolean => /^v4:\d+:.*-print$/.test(key
 export const printedThreadIds = (ledgerIds: Iterable<string>): ReadonlySet<number> =>
   new Set(
     [...ledgerIds].flatMap((id) => {
-      const m = id.match(/(?:^|\/)v4_(\d+)_.*[-_]print\.html\.gz$/);
+      const m = id.match(/(?:^|\/)v4_(\d+)_.*[-_]print(?:\.\d{14})?\.html\.gz$/);
       return m ? [Number(m[1])] : [];
     }),
   );

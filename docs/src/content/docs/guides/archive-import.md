@@ -6,13 +6,14 @@ description: How threads from the original Hexus.net forums are recovered from p
 The Hexus forums closed to new posts around 1 March 2025. Hexus left a frozen static copy of three
 boards (the closure notice, HEXUS News and HEXUS Reviews) online at `forums.hexus.net`, with every
 author shown as "deleted". Everything else survives only in public archives, so posts are gathered
-from three sources:
+from these sources:
 
 | Source | Pages | Command |
 | --- | --- | --- |
 | Internet Archive's Wayback Machine | vBulletin 3 thread pages (2004 to 2007), "lite" archive pages (whole threads on one page), and vBulletin 4 pages under each board's folder | `archive:list`, `archive:fetch` |
 | [Common Crawl](https://commoncrawl.org/) | vBulletin 4 thread pages and printable pages (16 posts each), 2008 onwards | `node dist/archive/cli-cc.js` |
 | The static copy on `forums.hexus.net` | News and Reviews threads, complete | `node dist/archive/cli-static.js` |
+| WARC files, such as ArchiveBot's crawls of the forum, if access is granted | Any thread page in them | `npm run archive:warc` |
 
 Every request sends the User-Agent `HexusArchiveBot/1.0 (+https://hexusarchive.milesburton.com/about)`.
 
@@ -50,6 +51,35 @@ listing pages and from every News and Reviews URL in the Common Crawl and Waybac
 each thread's first page, and then its other pages. One request every 2 seconds
 (`ARCHIVE_STATIC_INTERVAL_MS`). Output goes to `data/archive/static/`. Pages on these boards are
 left out of the Wayback and Common Crawl downloads.
+
+## WARC files
+
+ArchiveTeam's ArchiveBot crawled the forum in November 2021 (job `20211102192710a7aso`, about 104
+files of roughly 5 GB) and again in February and March 2025. Those files are not open to the
+public, so access has been requested from the Internet Archive. If it is granted, `cli-warc` reads
+them:
+
+```sh
+npm run archive:warc -- data/incoming/                 # every .warc, .warc.gz and .warc.zst in a folder
+npm run archive:warc -- https://example.org/x.warc.gz  # streamed, nothing kept but the pages
+npm run archive:warc -- --list warc-urls.txt           # one path or URL per line; # starts a comment
+```
+
+- Files are read as a stream, one record at a time, so a 5 GB file needs neither 5 GB of memory nor
+  5 GB of disk. Streaming from a URL is the way to read the 2021 crawl on a server that cannot hold it.
+- Only HTTP 200 responses for thread pages the parsers understand are kept (the same URLs the Wayback
+  listing looks for). Images, other sites and the boards served by the static copy are skipped. Each page
+  is kept only if it is larger than the copy already held from earlier WARC files.
+- Pages go to `data/archive/warc/raw/` with the capture time in the name, listed in
+  `warc/fetched.jsonl`. `warc/sources.jsonl` records each file read; a file that fails part-way (a
+  dropped connection, a truncated file) is read again on the next run, and finished files are not.
+- Extra request headers, such as an access key, go in a file named by `ARCHIVE_WARC_HEADERS_FILE`,
+  one `Name: value` per line, with mode 600. They are never put on the command line.
+- `.warc.zst` needs Node.js 22.15 or later, and only plain Zstandard works. Files compressed with a
+  custom dictionary (as Wget-AT writes) need unpacking with `zstd -D` first.
+- The import step picks the pages up as a fourth source (after Wayback and Common Crawl). The Wayback
+  fetcher leaves out any page already held from a WARC file, and counts a WARC printable page as
+  covering its thread.
 
 ## Running it on the server
 

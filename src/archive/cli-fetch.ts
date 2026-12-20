@@ -60,6 +60,9 @@ const plan = (): readonly Keyed[] => {
       .map((e) => e.key),
   );
   const library = held();
+  const fromWarc = new Set(
+    readJsonl<{ key: string }>(path.join(p.root, 'warc', 'fetched.jsonl')).map((e) => e.key),
+  );
   const { queue, skipped } = planQueue({
     snapshots: readJsonl<Keyed>(p.snapshots),
     done,
@@ -68,8 +71,9 @@ const plan = (): readonly Keyed[] => {
     ),
     heldThreads: library.threads,
     heldPosts: library.posts,
-    // The static copy on forums.hexus.net serves these boards whole, so the archive is spared them.
-    exclude: (s) => isStaticBoardUrl(s.original),
+    // The static copy on forums.hexus.net serves these boards whole, and pages read from WARC files
+    // are already here, so the archive is spared them.
+    exclude: (s) => isStaticBoardUrl(s.original) || fromWarc.has(s.key),
   });
   log(`${done.size} pages already fetched, ${queue.length} to go; skipped ${JSON.stringify(skipped)}`);
   return queue;
