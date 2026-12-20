@@ -1,4 +1,5 @@
 import { type Html, html, raw } from '../html.ts';
+import type { ClaimView } from '../members.ts';
 import type {
   Forum,
   ForumSummary,
@@ -17,6 +18,7 @@ import { canBan, canChangeRole, canDeletePost, canEditPost, canReport, isModerat
 import { POSTS_PER_PAGE, SNIPPET_MARKS } from '../repo.ts';
 import { formError, pagination, plural, postBody, roleBadge, time } from './components.ts';
 import { type Context, csrfField, type PageSpec } from './layout.ts';
+import { claimsSection, memberTabs } from './member-pages.ts';
 
 // Forum index
 
@@ -173,10 +175,19 @@ export const threadPage = (
         ${
           p.user_id
             ? html`<a class="username" id="post-${p.id}-author" href="/member/${p.user_id}">${p.author}</a>`
-            : html`<span class="username" id="post-${p.id}-author">${p.author}</span>`
+            : p.archive_member_id
+              ? html`<a class="username" id="post-${p.id}-author" href="/members/archive/${p.archive_member_id}">${p.author}</a>`
+              : html`<span class="username" id="post-${p.id}-author">${p.author}</span>`
         }
         ${roleBadge(p.author_role, p.is_archived === 1)}
         ${p.author_post_count !== null ? html`<div class="post-count-sm">${plural(p.author_post_count, 'post')}</div>` : ''}
+        ${
+          p.archive_member_id !== null && p.archive_post_count !== null
+            ? html`<div class="post-count-sm">${plural(p.archive_post_count, 'post')} recovered</div>
+        ${p.archive_first_post_at !== null ? html`<div class="post-count-sm">Posting since ${time(p.archive_first_post_at)}</div>` : ''}
+        ${p.archive_claimed_by !== null ? html`<div class="post-count-sm"><a href="/member/${p.archive_claimed_by}">Back here now</a></div>` : ''}`
+            : ''
+        }
       </div>
     </div>
     <div class="postbody">
@@ -321,8 +332,9 @@ export const membersPage = (members: Page<User>): PageSpec => ({
   nav: 'members',
   crumbs: [{ label: 'Members' }],
   body: html`
+${memberTabs('live')}
 <section class="block" aria-labelledby="members-title">
-  <h1 class="blockhead" id="members-title">Members (${members.total.toLocaleString('en-GB')})</h1>
+  <h1 class="blockhead" id="members-title">Members here (${members.total.toLocaleString('en-GB')})</h1>
   <table>
     <thead><tr><th scope="col">Username</th><th scope="col">Role</th><th scope="col">Joined</th><th scope="col" class="num">Posts</th></tr></thead>
     <tbody>
@@ -344,7 +356,11 @@ export const membersPage = (members: Page<User>): PageSpec => ({
 ${pagination('/members', members.page, members.pages, 'Member pages')}`,
 });
 
-export const memberPage = (ctx: Context, member: User): PageSpec => ({
+export const memberPage = (
+  ctx: Context,
+  member: User,
+  original: { readonly id: number; readonly username: string; readonly post_count: number } | undefined,
+): PageSpec => ({
   title: member.username,
   nav: 'members',
   crumbs: [{ label: 'Members', href: '/members' }, { label: member.username }],
@@ -356,6 +372,11 @@ export const memberPage = (ctx: Context, member: User): PageSpec => ({
     <dt>Joined</dt><dd>${time(member.joined_at)}</dd>
     <dt>Posts</dt><dd>${member.post_count.toLocaleString('en-GB')}</dd>
     ${member.banned_at ? html`<dt>Status</dt><dd>Banned ${time(member.banned_at)}</dd>` : ''}
+    ${
+      original
+        ? html`<dt>On the original Hexus</dt><dd><a href="/members/archive/${original.id}">${original.username}</a> (${plural(original.post_count, 'post')} recovered)</dd>`
+        : ''
+    }
   </dl>
   ${
     canBan(ctx.user, member)
@@ -464,11 +485,17 @@ export const modPage = (
 
 // Admin
 
-export const adminPage = (ctx: Context, members: Page<User>, forums: readonly Forum[]): PageSpec => ({
+export const adminPage = (
+  ctx: Context,
+  members: Page<User>,
+  forums: readonly Forum[],
+  claims: readonly ClaimView[],
+): PageSpec => ({
   title: 'Admin',
   nav: 'admin',
   crumbs: [{ label: 'Admin' }],
   body: html`
+${claimsSection(ctx, claims)}
 <section class="block" aria-labelledby="users-title">
   <h1 class="blockhead" id="users-title">Members and roles</h1>
   <table>

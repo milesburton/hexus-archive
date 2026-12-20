@@ -2,6 +2,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import type { Db } from './db.ts';
 import { accountRoutes } from './routes/account.ts';
 import { authRoutes } from './routes/auth.ts';
+import { memberRoutes } from './routes/members.ts';
 import { postingRoutes } from './routes/posting.ts';
 import { publicRoutes } from './routes/public.ts';
 import { staffRoutes } from './routes/staff.ts';
@@ -38,6 +39,7 @@ export const createApp = ({
   app.use(sessionAndCsrf(db));
   app.use(accountGate);
   app.use(publicRoutes(deps));
+  app.use(memberRoutes(deps));
   app.use(authRoutes(deps));
   app.use(accountRoutes(deps));
   app.use(postingRoutes(deps));

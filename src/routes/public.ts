@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { claimedMemberOf } from '../members.ts';
 import { parsePage } from '../paging.ts';
 import { canReply, canStartThread, isModerator } from '../permissions.ts';
 import {
@@ -80,7 +81,7 @@ export const publicRoutes = ({ db }: Deps): Router => {
     const id = parseId(req.params.id);
     const member = id === null ? undefined : findUserById(db, id);
     if (!member) return renderError(res, 404, 'That member does not exist.');
-    render(res, memberPage(context(res), member));
+    render(res, memberPage(context(res), member, claimedMemberOf(db, member.id)));
   });
 
   router.get('/search', (req, res) => {

@@ -400,8 +400,11 @@ export const listPosts = (db: Db, threadId: number, requested: number): Page<Pos
   const w = pageWindow(total, POSTS_PER_PAGE, requested);
   const items = db
     .prepare(
-      `SELECT p.*, u.role AS author_role, u.post_count AS author_post_count, u.joined_at AS author_joined_at
+      `SELECT p.*, u.role AS author_role, u.post_count AS author_post_count, u.joined_at AS author_joined_at,
+              am.id AS archive_member_id, am.post_count AS archive_post_count,
+              am.first_post_at AS archive_first_post_at, am.claimed_by AS archive_claimed_by
        FROM posts p LEFT JOIN users u ON u.id = p.user_id
+       LEFT JOIN archive_members am ON p.is_archived = 1 AND am.username = p.author
        WHERE p.thread_id = ? AND p.deleted_at IS NULL
        ORDER BY p.created_at, p.id LIMIT ? OFFSET ?`,
     )

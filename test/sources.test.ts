@@ -308,6 +308,24 @@ describe('saved pages', () => {
       'https://web.archive.org/web/20050101000000/http://forums.hexus.net/showthread.php?t=1',
     );
     expect(pages[2]?.timestamp).toBe(STATIC_TIMESTAMP);
+  });
+
+  it('takes a Common Crawl capture time from the listing when the fetch log lost it', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'hexus-sources-'));
+    mkdirSync(path.join(root, 'cc', 'raw'), { recursive: true });
+    writeFileSync(
+      path.join(root, 'cc', 'fetched.jsonl'),
+      `${JSON.stringify({ url: PRINT_URL, timestamp: '', crawl: 'CC-MAIN-2024-51', status: 200, file: 'a.html.gz' })}\n` +
+        `${JSON.stringify({ url: THREAD_URL, timestamp: '', crawl: 'CC-MAIN-2024-51', status: 200, file: 'b.html.gz' })}\n`,
+    );
+    writeFileSync(
+      path.join(root, 'cc', 'records.jsonl'),
+      `${JSON.stringify({ crawl: 'CC-MAIN-2024-51', url: PRINT_URL, timestamp: '20241205101112' })}\n`,
+    );
+    const [found, missing] = savedPages(root);
+    expect(found).toMatchObject({ timestamp: '20241205101112' });
+    expect(found?.sourceUrl).toBe(`https://web.archive.org/web/20241205101112/${PRINT_URL}`);
+    expect(missing).toMatchObject({ timestamp: '', sourceUrl: THREAD_URL });
     expect(parseSavedPage(fixture('vb4-print.html'), { url: PRINT_URL, timestamp: '' }).kind).toBe('thread');
     expect(parseSavedPage(fixture('vb3-thread.html'), { url: 'x', timestamp: '20050101000000' }).kind).toBe(
       'thread',

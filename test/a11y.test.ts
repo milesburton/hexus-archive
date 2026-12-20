@@ -2,7 +2,9 @@ import axe from 'axe-core';
 import { JSDOM } from 'jsdom';
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { importPage } from '../src/archive/importer.ts';
 import type { Db } from '../src/db.ts';
+import { refreshArchiveMembers, requestClaim } from '../src/members.ts';
 import { addReply, createForum, createReport, createThread, findUserByName } from '../src/repo.ts';
 import { recoveryCodesPage, twoFactorLoginPage } from '../src/views/account-pages.ts';
 import { CSS } from '../src/views/css.ts';
@@ -33,6 +35,24 @@ beforeAll(async () => {
   threadId = createThread(db, { forumId: 1, title: 'Accessible thread', body: 'Hello\nworld', user: alice });
   const replyId = addReply(db, { threadId, body: 'A reply', user: alice });
   createReport(db, replyId, alice.id, 'test');
+  importPage(
+    db,
+    {
+      kind: 'thread',
+      threadId: 77,
+      title: 'An archived thread',
+      forum: { legacyId: 9, name: 'Old boards', category: 'Hexus.net archive' },
+      page: 1,
+      pages: 1,
+      posts: [
+        { legacyId: 770, author: 'OldTimer', authorLegacyId: null, postedAt: 1_100_000_000, body: 'Hi' },
+      ],
+    },
+    'http://source',
+    null,
+  );
+  refreshArchiveMembers(db);
+  requestClaim(db, 1, alice.id, 'I was OldTimer on Hexus, honest.');
   staff = await loginAs(app, 'admin');
 });
 
@@ -56,6 +76,8 @@ describe('accessibility (axe, WCAG 2.2 AA)', () => {
     '/forum/1',
     '/forum/6',
     '/members',
+    '/members/archive',
+    '/members/archive/1',
     '/search?q=hello',
     '/about',
     '/register',
@@ -87,6 +109,7 @@ describe('accessibility (axe, WCAG 2.2 AA)', () => {
   it('two-factor setup, code and recovery pages have no violations', async () => {
     await addUser(db, 'carol');
     const carol = await loginAs(app, 'carol');
+    expect(await audit((await carol.get('/members/archive/1')).text)).toEqual([]);
     expect(await audit((await carol.get('/account/2fa')).text)).toEqual([]);
     expect(await audit((await carol.get('/account')).text)).toEqual([]);
     expect(await audit(layout(ctx, twoFactorLoginPage(ctx, 'That code did not match.')))).toEqual([]);

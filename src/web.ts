@@ -26,6 +26,13 @@ export const FLASH_MESSAGES: Readonly<Record<string, Flash>> = {
   '2fa-expired': { kind: 'error', text: 'That sign-in took too long. Please log in again.' },
   reported: { kind: 'ok', text: 'Thanks. A moderator will look at your report.' },
   saved: { kind: 'ok', text: 'Changes saved.' },
+  'claim-sent': {
+    kind: 'ok',
+    text: 'Thanks. An administrator will look at your claim and link the name to your account if it was you.',
+  },
+  'claim-open': { kind: 'error', text: 'You already have a claim waiting. One claim at a time.' },
+  'claim-taken': { kind: 'error', text: 'That name has already been claimed.' },
+  'claim-linked': { kind: 'error', text: 'Your account is already linked to an original member.' },
   deleted: { kind: 'ok', text: 'Deleted.' },
   'slow-down': {
     kind: 'error',

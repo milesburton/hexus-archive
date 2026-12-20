@@ -1,4 +1,5 @@
 import { type Request, type Response, Router } from 'express';
+import { isReservedName } from '../members.ts';
 import type { User } from '../model.ts';
 import {
   countChallengeAttempt,
@@ -84,6 +85,17 @@ export const authRoutes = ({ db, limits }: Deps): Router => {
     }
     const problem = validateRegistration(input);
     if (problem) return render(res, registerPage(context(res), problem, values), 400);
+    if (isReservedName(db, input.username)) {
+      return render(
+        res,
+        registerPage(
+          context(res),
+          'That name belongs to an original Hexus member. If it was yours, register under another name, then claim it from the member’s profile.',
+          values,
+        ),
+        409,
+      );
+    }
     if (usernameOrEmailTaken(db, input.username, input.email)) {
       return render(
         res,

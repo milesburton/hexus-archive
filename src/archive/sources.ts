@@ -54,19 +54,33 @@ export const savedPages = (root: string): readonly SavedPage[] => {
         timestamp: STATIC_TIMESTAMP,
       }),
     );
-  type Cc = { url: string; timestamp: string; file: string | null; status: number };
+  type Cc = { url: string; timestamp: string; crawl?: string; file: string | null; status: number };
+  // fetched.jsonl entries written before 2026-12-20 have an empty timestamp; the listing has it.
+  type CcRecord = { url: string; crawl: string; timestamp: string };
+  const ccTimes = new Map(
+    readJsonl<CcRecord>(path.join(root, 'cc', 'records.jsonl')).map((r) => [
+      `${r.crawl} ${r.url}`,
+      r.timestamp,
+    ]),
+  );
+  const ccTimestamp = (e: Cc): string | null => {
+    const t = e.timestamp || ccTimes.get(`${e.crawl ?? ''} ${e.url}`) || '';
+    if (/^\d{14}$/.test(t)) return t;
+    return t ? isoToTimestamp(t) : null;
+  };
   const cc = readJsonl<Cc>(path.join(root, 'cc', 'fetched.jsonl'))
     .filter((e): e is Cc & { file: string } => e.status === 200 && e.file !== null)
-    .map(
-      (e): SavedPage => ({
+    .map((e): SavedPage => {
+      const timestamp = ccTimestamp(e);
+      return {
         source: 'cc',
         id: `cc/${e.file}`,
         file: path.join(root, 'cc', 'raw', e.file),
         url: e.url,
-        sourceUrl: `https://web.archive.org/web/${e.timestamp}/${e.url}`,
-        timestamp: /^\d{14}$/.test(e.timestamp) ? e.timestamp : isoToTimestamp(e.timestamp),
-      }),
-    );
+        sourceUrl: timestamp ? `https://web.archive.org/web/${timestamp}/${e.url}` : e.url,
+        timestamp: timestamp ?? '',
+      };
+    });
   // Wayback first: its vBulletin 3 pages carry real post numbers and author names.
   return [...wayback, ...cc, ...staticPages];
 };

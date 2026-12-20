@@ -44,6 +44,12 @@ npm run user:reset-2fa -- "<username>"
 
 Both log the member out everywhere. Staff must set two-factor up again at their next login.
 
+## Claims on original members
+
+Open claims are listed at the top of **Admin**. Read the evidence, then approve or reject; see
+[Original members](/guides/original-members/). Approving one claim rejects any other open claim on
+the same name.
+
 ## Boards
 
 Edit a board's category, name, description and order in place. Boards are grouped on the front page

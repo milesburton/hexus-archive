@@ -99,6 +99,18 @@ export const CSS = `
   .search-bar { padding: 8px 10px; background: #f5f5f5; border-bottom: 1px solid #ddd; }
   .search-bar form { display: flex; gap: 6px; }
   .search-bar .btn { margin-top: 0; }
+  .tabs ul { list-style: none; display: flex; gap: 4px; margin: 0 0 6px; padding: 0; }
+  .tabs li > a, .tabs li > span { display: inline-block; padding: 6px 12px; font-size: 0.8125rem; font-weight: bold; border: 1px solid #ccc; border-bottom: none; background: #eee; color: #1f5a8f; }
+  .tabs li > span[aria-current="page"] { background: #fff; color: #222; }
+  .claimed { font-size: 0.75rem; color: #555; }
+  .inline-list { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0; margin: 0; }
+  .link-list { list-style: none; padding: 6px 10px; margin: 0; }
+  .link-list li { padding: 4px 0; border-bottom: 1px solid #eee; }
+  .claim { padding: 8px 10px; }
+  .claim summary { cursor: pointer; font-weight: bold; color: #1f5a8f; }
+  .claim p { font-size: 0.8125rem; color: #444; margin: 8px 0; }
+  .claims { list-style: none; padding: 0; margin: 0; }
+  .claims blockquote { margin: 6px 0; padding: 6px 10px; border-left: 3px solid #ccc; white-space: pre-wrap; font-size: 0.8125rem; }
   .summary { font-size: 0.8125rem; color: #444; padding: 4px 0; }
 
   #footer { background: #2a2a2a; border-top: 3px solid #cc3300; padding: 12px 0; margin-top: 16px; }

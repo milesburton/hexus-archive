@@ -69,6 +69,11 @@ export type PostWithAuthor = Post & {
   readonly author_role: Role | null;
   readonly author_post_count: number | null;
   readonly author_joined_at: number | null;
+  /** For archived posts: the original member, when the author was a real member. */
+  readonly archive_member_id: number | null;
+  readonly archive_post_count: number | null;
+  readonly archive_first_post_at: number | null;
+  readonly archive_claimed_by: number | null;
 };
 
 export type Report = {

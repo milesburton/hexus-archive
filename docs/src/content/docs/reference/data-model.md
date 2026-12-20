@@ -18,6 +18,10 @@ Migrations live in `src/db.ts` and run on start; `PRAGMA user_version` records w
 | `recovery_codes` | Two-factor recovery codes | SHA-256 of each code; `used_at` set when spent. |
 | `reports` | Reported posts | Open until a moderator resolves them. |
 | `mod_log` | Staff actions | Who did what to which thread, post, member or board. |
+| `archive_members` | Original members | Rebuilt from archived posts after each import ([Original members](/guides/original-members/)). `username` is unique ignoring case. `claimed_by` links the live account that proved it was theirs (unique). |
+| `claim_requests` | Claims on original members | `evidence` is the member's own words. Open while `decided_at` is null; one open claim per account. `approved` is 1 or 0 once decided. |
+
+Archived posts have an index on `author` (case ignored) and `created_at`, for member profiles.
 
 Counts (`threads.reply_count`, `users.post_count`) are kept up to date as posts are added and
 deleted, so pages do not count rows on every request.

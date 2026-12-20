@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Db } from '../db.ts';
 import { createForum } from '../repo.ts';
-import type { ParsedForum, ParsedThread } from './parse.ts';
+import type { ParsedForum, ParsedPost, ParsedThread } from './parse.ts';
 import { nameFromSlug } from './vb4.ts';
 
 export { nameFromSlug };
@@ -59,7 +59,23 @@ const ensureForum = (db: Db, forum: ParsedForum | null): number => {
   return id;
 };
 
-const ensureThread = (db: Db, page: ParsedThread, sourceUrl: string, fallbackTime: number): number => {
+/**
+ * A time for every post: its own date, else the dated post before it on the page, else the capture
+ * time, else the next dated post. null only when the page has no date at all and no capture time.
+ */
+export const postTimes = (
+  posts: readonly ParsedPost[],
+  fallbackTime: number | null,
+): readonly (number | null)[] => {
+  const forward = posts.reduce<(number | null)[]>((acc, p, i) => {
+    acc.push(p.postedAt ?? (i > 0 ? (acc[i - 1] ?? null) : null) ?? fallbackTime);
+    return acc;
+  }, []);
+  const firstDated = posts.find((p) => p.postedAt !== null)?.postedAt ?? null;
+  return forward.map((t) => t ?? firstDated);
+};
+
+const ensureThread = (db: Db, page: ParsedThread, sourceUrl: string, when: number): number => {
   // Always resolved, so a board first seen only by its slug is renamed when a fuller page arrives.
   const forumId = ensureForum(db, page.forum);
   const existing = db.prepare('SELECT id FROM threads WHERE legacy_id = ?').get(page.threadId) as
@@ -76,7 +92,6 @@ const ensureThread = (db: Db, page: ParsedThread, sourceUrl: string, fallbackTim
     return existing.id;
   }
   const first = page.posts[0];
-  const when = first?.postedAt ?? fallbackTime;
   return Number(
     db
       .prepare(
@@ -144,9 +159,19 @@ export type PageImport = { readonly threadId: number; readonly added: number };
  * Imports one parsed page. Safe to repeat and to mix sources: a post already held (by its original
  * number or its fingerprint) is skipped, and a post number learnt later is filled in.
  */
-export const importPage = (db: Db, page: ParsedThread, sourceUrl: string, fallbackTime: number): PageImport =>
+export const importPage = (
+  db: Db,
+  page: ParsedThread,
+  sourceUrl: string,
+  fallbackTime: number | null,
+): PageImport =>
   db.transaction(() => {
-    const threadId = ensureThread(db, page, sourceUrl, fallbackTime);
+    const times = postTimes(page.posts, fallbackTime);
+    const threadTime = times[0] ?? null;
+    // Nothing on the page says when a new thread was written: better left out than misdated.
+    const held = db.prepare('SELECT 1 FROM threads WHERE legacy_id = ?').get(page.threadId) !== undefined;
+    if (threadTime === null && !held) return { threadId: 0, added: 0 };
+    const threadId = ensureThread(db, page, sourceUrl, threadTime ?? 0);
     const known = db.prepare('SELECT 1 FROM posts WHERE legacy_id = ?');
     // Pages from different sources render a post differently; a named author posting in the same
     // minute of the same thread is the same post. ("deleted" and "Guest" are not names.)
@@ -166,10 +191,10 @@ export const importPage = (db: Db, page: ParsedThread, sourceUrl: string, fallba
       'UPDATE posts SET legacy_id = ? WHERE fingerprint = ? AND legacy_id IS NULL',
     );
     const added = page.posts
-      .filter((p) => p.body.length > 0)
-      .filter((p) => p.legacyId === null || known.get(p.legacyId) === undefined)
-      .reduce((n, p) => {
-        const at = p.postedAt ?? fallbackTime;
+      .map((p, i) => ({ p, at: times[i] ?? null }))
+      .filter((x): x is { p: ParsedPost; at: number } => x.at !== null && x.p.body.length > 0)
+      .filter(({ p }) => p.legacyId === null || known.get(p.legacyId) === undefined)
+      .reduce((n, { p, at }) => {
         if (p.postedAt !== null && sameAuthorSameMinute.get(threadId, at, p.author) !== undefined) {
           if (p.legacyId !== null) learnNumberByAuthor.run(p.legacyId, threadId, at, p.author);
           return n;
@@ -183,14 +208,17 @@ export const importPage = (db: Db, page: ParsedThread, sourceUrl: string, fallba
     return { threadId, added };
   })();
 
-export const snapshotTime = (timestamp: string): number =>
-  Math.floor(
-    Date.UTC(
-      +timestamp.slice(0, 4),
-      +timestamp.slice(4, 6) - 1,
-      +timestamp.slice(6, 8),
-      +timestamp.slice(8, 10),
-      +timestamp.slice(10, 12),
-      +timestamp.slice(12, 14),
-    ) / 1000,
-  );
+/** Unix time of a 14-digit capture timestamp, or null when there is none. */
+export const snapshotTime = (timestamp: string): number | null =>
+  !/^\d{14}$/.test(timestamp) || timestamp.startsWith('0000')
+    ? null
+    : Math.floor(
+        Date.UTC(
+          +timestamp.slice(0, 4),
+          +timestamp.slice(4, 6) - 1,
+          +timestamp.slice(6, 8),
+          +timestamp.slice(8, 10),
+          +timestamp.slice(10, 12),
+          +timestamp.slice(12, 14),
+        ) / 1000,
+      );

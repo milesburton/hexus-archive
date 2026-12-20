@@ -3,6 +3,7 @@ import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { loadConfig } from '../config.ts';
 import { openDb } from '../db.ts';
+import { refreshArchiveMembers } from '../members.ts';
 import { backfillFingerprints, importPage, snapshotTime } from './importer.ts';
 import { decodePage } from './parse.ts';
 import { parseSavedPage, savedPages } from './sources.ts';
@@ -52,3 +53,6 @@ console.log(
   `Imported ${pages} thread pages, ${posts} new posts ${JSON.stringify(Object.fromEntries(bySource))}, ` +
     `${failed} failed. Skipped: ${JSON.stringify(Object.fromEntries(skipped))}`,
 );
+
+// Member profiles follow the posts; cheap enough to rebuild on every run.
+console.log(`Archived members: ${refreshArchiveMembers(db)}`);

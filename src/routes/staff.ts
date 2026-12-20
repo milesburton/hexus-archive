@@ -1,4 +1,5 @@
 import { type NextFunction, type Request, type Response, Router } from 'express';
+import { decideClaim, listOpenClaims } from '../members.ts';
 import { isRole } from '../model.ts';
 import { parsePage } from '../paging.ts';
 import { canBan, canChangeRole, isAdmin, isModerator } from '../permissions.ts';
@@ -106,8 +107,32 @@ export const staffRoutes = ({ db }: Deps): Router => {
   });
 
   router.get('/admin', adminsOnly, (req, res) => {
-    render(res, adminPage(context(res), listMembers(db, parsePage(req.query.page)), listForums(db)));
+    render(
+      res,
+      adminPage(context(res), listMembers(db, parsePage(req.query.page)), listForums(db), listOpenClaims(db)),
+    );
   });
+
+  for (const verdict of ['approve', 'reject'] as const) {
+    router.post(`/admin/claim/:id/${verdict}`, adminsOnly, (req, res) => {
+      const id = parseId(req.params.id);
+      const actor = currentUser(res);
+      if (id === null || !actor) return renderError(res, 404, 'That claim does not exist.');
+      const decision = decideClaim(db, id, actor.id, verdict === 'approve');
+      if (!decision) {
+        return renderError(res, 409, 'That claim is no longer open, or the member was linked meanwhile.');
+      }
+      logAction(db, {
+        actorId: actor.id,
+        action: decision.approved ? 'claim-approved' : 'claim-rejected',
+        targetType: 'archive_member',
+        targetId: decision.memberId,
+        detail: `user ${decision.userId}`,
+      });
+      setFlash(req, res, 'saved');
+      res.redirect(303, '/admin');
+    });
+  }
 
   router.post('/admin/user/:id/role', adminsOnly, (req, res) => {
     const id = parseId(req.params.id);

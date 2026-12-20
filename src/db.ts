@@ -137,6 +137,49 @@ const MIGRATIONS: readonly string[] = [
   `,
   // Fingerprints now use the end of a post; the importer recomputes cleared ones.
   `UPDATE posts SET fingerprint = NULL;`,
+  // Original members, rebuilt from the archived posts; a live account can claim one.
+  `
+  CREATE TABLE archive_members (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    username      TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+    post_count    INTEGER NOT NULL DEFAULT 0,
+    thread_count  INTEGER NOT NULL DEFAULT 0,
+    first_post_at INTEGER,
+    last_post_at  INTEGER,
+    claimed_by    INTEGER REFERENCES users(id),
+    claimed_at    INTEGER
+  );
+  CREATE UNIQUE INDEX idx_archive_members_claimed ON archive_members(claimed_by) WHERE claimed_by IS NOT NULL;
+  CREATE INDEX idx_archive_members_posts ON archive_members(post_count DESC);
+  CREATE INDEX idx_posts_author ON posts(author COLLATE NOCASE, created_at) WHERE is_archived = 1;
+
+  CREATE TABLE claim_requests (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id  INTEGER NOT NULL REFERENCES archive_members(id),
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    evidence   TEXT    NOT NULL,
+    created_at INTEGER NOT NULL,
+    decided_at INTEGER,
+    decided_by INTEGER REFERENCES users(id),
+    approved   INTEGER
+  );
+  CREATE UNIQUE INDEX idx_claims_open ON claim_requests(user_id) WHERE decided_at IS NULL;
+  `,
+  // Common Crawl pages were saved without their capture time, so undated posts got 1899 dates.
+  // Date each from the post before it in the thread (or the thread's earliest real date).
+  `
+  UPDATE posts SET created_at = COALESCE(
+    (SELECT MAX(q.created_at) FROM posts q
+      WHERE q.thread_id = posts.thread_id AND q.id < posts.id AND q.created_at >= 946684800),
+    (SELECT MIN(q.created_at) FROM posts q
+      WHERE q.thread_id = posts.thread_id AND q.created_at >= 946684800),
+    created_at)
+  WHERE created_at < 946684800;
+  UPDATE threads SET created_at = COALESCE(
+    (SELECT MIN(created_at) FROM posts WHERE thread_id = threads.id AND created_at >= 946684800),
+    created_at)
+  WHERE created_at < 946684800;
+  `,
 ];
 
 export const migrate = (db: Db): number => {
