@@ -225,6 +225,23 @@ const MIGRATIONS: readonly string[] = [
     updated_at INTEGER NOT NULL
   );
   `,
+  // Private messages. Each side deletes its own copy; the row goes when both have.
+  `
+  CREATE TABLE private_messages (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender_id            INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    recipient_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    subject              TEXT    NOT NULL,
+    body                 TEXT    NOT NULL,
+    created_at           INTEGER NOT NULL,
+    read_at              INTEGER,
+    deleted_by_sender    INTEGER NOT NULL DEFAULT 0,
+    deleted_by_recipient INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX idx_pm_inbox ON private_messages(recipient_id, created_at DESC) WHERE deleted_by_recipient = 0;
+  CREATE INDEX idx_pm_sent  ON private_messages(sender_id, created_at DESC) WHERE deleted_by_sender = 0;
+  CREATE INDEX idx_pm_unread ON private_messages(recipient_id) WHERE read_at IS NULL AND deleted_by_recipient = 0;
+  `,
 ];
 
 export const migrate = (db: Db): number => {

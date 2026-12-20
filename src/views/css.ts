@@ -218,6 +218,9 @@ export const CSS = `
   .honeypot { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
   dl.profile { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; padding: 12px; font-size: 0.8125rem; }
   dl.profile dt { font-weight: bold; }
+  dl.pm-meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 0.8125rem; background: #e8eef5; border-bottom: 1px solid #c9d4e1; }
+  dl.pm-meta dt { font-weight: bold; color: #4a5866; }
+  .pm-body { padding: 12px; background: #f5f7fa; }
   .admin-row form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .admin-row select, .admin-row input[type=text] { width: auto; padding: 4px; font-size: 0.8125rem; }
 `;

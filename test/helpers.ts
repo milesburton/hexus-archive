@@ -15,6 +15,7 @@ export const testLimits: Deps['limits'] = {
   register: allow,
   post: allow,
   report: allow,
+  message: allow,
 };
 
 /** Every staff account in the tests has two-factor on with this secret and recovery code. */

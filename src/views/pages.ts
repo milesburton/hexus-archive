@@ -543,7 +543,13 @@ export const memberPage = (
   </div>
   ${member.about ? html`<h2 class="thead">About ${member.username}</h2><p class="about panel">${member.about}</p>` : ''}
   ${member.signature ? html`<h2 class="thead">Signature</h2><div class="panel"><div class="signature">${member.signature}</div></div>` : ''}
-  ${ctx.user?.id === member.id ? html`<p class="panel"><a href="/account/profile">Edit your profile</a></p>` : ''}
+  ${
+    ctx.user?.id === member.id
+      ? html`<p class="panel"><a href="/account/profile">Edit your profile</a></p>`
+      : ctx.user && member.banned_at === null
+        ? html`<p class="panel"><a href="/messages/new?to=${encodeURIComponent(member.username)}">Send ${member.username} a private message</a></p>`
+        : ''
+  }
   ${
     canBan(ctx.user, member)
       ? html`<div class="mod-tools">${

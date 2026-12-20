@@ -39,6 +39,8 @@ export const FLASH_MESSAGES: Readonly<Record<string, Flash>> = {
   'profile-saved': { kind: 'ok', text: 'Your profile has been saved.' },
   'avatar-saved': { kind: 'ok', text: 'Your new avatar is up.' },
   'avatar-removed': { kind: 'ok', text: 'Your avatar is removed. You have the generated one again.' },
+  'message-sent': { kind: 'ok', text: 'Your message has been sent.' },
+  'message-deleted': { kind: 'ok', text: 'Message deleted.' },
   'slow-down': {
     kind: 'error',
     text: 'You are doing that too often. Please wait a few minutes and try again.',
@@ -54,6 +56,7 @@ export type Deps = {
     readonly register: RateLimiter;
     readonly post: RateLimiter;
     readonly report: RateLimiter;
+    readonly message: RateLimiter;
   };
 };
 

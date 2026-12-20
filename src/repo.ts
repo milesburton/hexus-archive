@@ -6,6 +6,7 @@ import type {
   Page,
   Post,
   PostWithAuthor,
+  PrivateMessage,
   ReportView,
   Role,
   SearchHit,
@@ -239,7 +240,9 @@ export const findSessionUser = (db: Db, sessionId: string): User | undefined =>
       `SELECT u.id, u.username, u.email, u.role, u.joined_at, u.post_count, u.banned_at, u.ban_reason,
               u.must_change_password, u.totp_enabled_at, u.last_activity_at, u.last_visit_at,
               u.location, u.about, u.signature,
-              (SELECT updated_at FROM avatars WHERE avatars.user_id = u.id) AS avatar_at
+              (SELECT updated_at FROM avatars WHERE avatars.user_id = u.id) AS avatar_at,
+              (SELECT COUNT(*) FROM private_messages m
+                WHERE m.recipient_id = u.id AND m.read_at IS NULL AND m.deleted_by_recipient = 0) AS unread_messages
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = ? AND s.expires_at > ? AND u.banned_at IS NULL`,
     )
@@ -278,6 +281,88 @@ export const setAvatar = (db: Db, userId: number, mime: string, data: Buffer, t:
 
 export const deleteAvatar = (db: Db, userId: number): void => {
   db.prepare('DELETE FROM avatars WHERE user_id = ?').run(userId);
+};
+
+// Private messages
+
+export const MESSAGE_LIMITS = { subject: 100, body: 5000 } as const;
+export const MESSAGES_PER_PAGE = 25;
+
+const MESSAGE_COLUMNS = `m.id, m.sender_id, s.username AS sender, m.recipient_id, r.username AS recipient,
+  m.subject, m.body, m.created_at, m.read_at`;
+const MESSAGE_JOINS =
+  'FROM private_messages m JOIN users s ON s.id = m.sender_id JOIN users r ON r.id = m.recipient_id';
+
+export const sendMessage = (
+  db: Db,
+  input: {
+    readonly senderId: number;
+    readonly recipientId: number;
+    readonly subject: string;
+    readonly body: string;
+  },
+  t: number = now(),
+): number =>
+  Number(
+    db
+      .prepare(
+        'INSERT INTO private_messages (sender_id, recipient_id, subject, body, created_at) VALUES (?, ?, ?, ?, ?)',
+      )
+      .run(input.senderId, input.recipientId, input.subject, input.body, t).lastInsertRowid,
+  );
+
+export type Box = 'inbox' | 'sent';
+
+const BOX_WHERE: Readonly<Record<Box, string>> = {
+  inbox: 'm.recipient_id = ? AND m.deleted_by_recipient = 0',
+  sent: 'm.sender_id = ? AND m.deleted_by_sender = 0',
+};
+
+export const listMessages = (db: Db, userId: number, box: Box, requested: number): Page<PrivateMessage> => {
+  const where = `WHERE ${BOX_WHERE[box]}`;
+  const total = (
+    db.prepare(`SELECT COUNT(*) AS n FROM private_messages m ${where}`).get(userId) as { n: number }
+  ).n;
+  const w = pageWindow(total, MESSAGES_PER_PAGE, requested);
+  const items = db
+    .prepare(
+      `SELECT ${MESSAGE_COLUMNS} ${MESSAGE_JOINS} ${where} ORDER BY m.created_at DESC, m.id DESC LIMIT ? OFFSET ?`,
+    )
+    .all(userId, w.limit, w.offset) as PrivateMessage[];
+  return { items, page: w.page, pages: w.pages, total };
+};
+
+/** A message the member may see: one they sent or received and have not deleted. */
+export const findMessageFor = (db: Db, id: number, userId: number): PrivateMessage | undefined =>
+  db
+    .prepare(
+      `SELECT ${MESSAGE_COLUMNS} ${MESSAGE_JOINS}
+       WHERE m.id = ? AND ((m.recipient_id = ? AND m.deleted_by_recipient = 0)
+                        OR (m.sender_id = ? AND m.deleted_by_sender = 0))`,
+    )
+    .get(id, userId, userId) as PrivateMessage | undefined;
+
+export const markMessageRead = (db: Db, id: number, recipientId: number, t: number = now()): void => {
+  db.prepare(
+    'UPDATE private_messages SET read_at = ? WHERE id = ? AND recipient_id = ? AND read_at IS NULL',
+  ).run(t, id, recipientId);
+};
+
+/** Removes the message from this member's box, and from the database once both sides have. */
+export const deleteMessageFor = (db: Db, id: number, userId: number): void => {
+  db.transaction(() => {
+    db.prepare('UPDATE private_messages SET deleted_by_recipient = 1 WHERE id = ? AND recipient_id = ?').run(
+      id,
+      userId,
+    );
+    db.prepare('UPDATE private_messages SET deleted_by_sender = 1 WHERE id = ? AND sender_id = ?').run(
+      id,
+      userId,
+    );
+    db.prepare(
+      'DELETE FROM private_messages WHERE id = ? AND deleted_by_sender = 1 AND deleted_by_recipient = 1',
+    ).run(id);
+  })();
 };
 
 // Visits, read markers and who's online

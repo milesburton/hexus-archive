@@ -40,6 +40,8 @@ export const accountPage = (user: User, recoveryCodesLeft: number): PageSpec => 
   <h1>Your account</h1>
   <h2>Profile</h2>
   <p><a href="/account/profile">Edit your avatar, location, signature and about you</a></p>
+  <h2>Private messages</h2>
+  <p><a href="/messages">Your inbox</a> · <a href="/messages/sent">Sent messages</a></p>
   <h2>Password</h2>
   <p><a href="/account/password">Change your password</a></p>
   <h2>Two-factor authentication</h2>

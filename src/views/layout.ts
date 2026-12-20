@@ -33,13 +33,16 @@ export const csrfField = (ctx: Context): Html => html`<input type="hidden" name=
 const tab = (current: Nav, key: Nav, href: string, label: string): Html =>
   html`<li><a class="navtab" href="${href}"${current === key ? raw(' aria-current="page"') : ''}>${label}</a></li>`;
 
+const messagesLabel = (unread: number): Html =>
+  unread > 0 ? html`<strong>Private messages: ${unread} unread</strong>` : html`Private messages`;
+
 const userPanel = (ctx: Context, nav: Nav): Html =>
   ctx.user
     ? html`<div class="welcome">
         <img class="welcome-avatar" src="${userAvatarHref(ctx.user)}" alt="" width="40" height="40">
         <div>Welcome back, <a href="/member/${ctx.user.id}"><strong>${ctx.user.username}</strong></a>.
           ${ctx.user.last_visit_at !== null ? html`<div class="welcome-links">Last visit: ${time(ctx.user.last_visit_at)}</div>` : ''}
-          <div class="welcome-links"><a href="/account">Your account</a>
+          <div class="welcome-links"><a href="/messages">${messagesLabel(ctx.user.unread_messages ?? 0)}</a> · <a href="/account">Your account</a>
             <form class="inline-form" method="post" action="/logout">${csrfField(ctx)}
               <button class="link-button" type="submit">Log out</button></form></div></div>
       </div>`

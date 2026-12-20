@@ -4,6 +4,7 @@ import { createPresence } from './presence.ts';
 import { accountRoutes } from './routes/account.ts';
 import { authRoutes } from './routes/auth.ts';
 import { memberRoutes } from './routes/members.ts';
+import { messageRoutes } from './routes/messages.ts';
 import { postingRoutes } from './routes/posting.ts';
 import { profileRoutes } from './routes/profile.ts';
 import { publicRoutes } from './routes/public.ts';
@@ -19,6 +20,7 @@ export const defaultLimits = (): Deps['limits'] => ({
   register: createRateLimiter(5, 60 * MINUTE),
   post: createRateLimiter(20, 10 * MINUTE),
   report: createRateLimiter(10, 60 * MINUTE),
+  message: createRateLimiter(10, 10 * MINUTE),
 });
 
 export type AppOptions = {
@@ -45,6 +47,7 @@ export const createApp = ({
   app.use(memberRoutes(deps));
   app.use(authRoutes(deps));
   app.use(profileRoutes(deps));
+  app.use(messageRoutes(deps));
   app.use(accountRoutes(deps));
   app.use(postingRoutes(deps));
   app.use(staffRoutes(deps));

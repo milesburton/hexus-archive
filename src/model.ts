@@ -21,6 +21,20 @@ export type User = {
   readonly signature: string;
   /** When the member last uploaded an avatar; null while they use the generated one. */
   readonly avatar_at: number | null;
+  /** Unread private messages; only filled in for the signed-in member. */
+  readonly unread_messages?: number;
+};
+
+export type PrivateMessage = {
+  readonly id: number;
+  readonly sender_id: number;
+  readonly sender: string;
+  readonly recipient_id: number;
+  readonly recipient: string;
+  readonly subject: string;
+  readonly body: string;
+  readonly created_at: number;
+  readonly read_at: number | null;
 };
 
 export type Forum = {

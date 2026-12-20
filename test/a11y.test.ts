@@ -5,7 +5,14 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { importPage } from '../src/archive/importer.ts';
 import type { Db } from '../src/db.ts';
 import { refreshArchiveMembers, requestClaim } from '../src/members.ts';
-import { addReply, createForum, createReport, createThread, findUserByName } from '../src/repo.ts';
+import {
+  addReply,
+  createForum,
+  createReport,
+  createThread,
+  findUserByName,
+  sendMessage,
+} from '../src/repo.ts';
 import { recoveryCodesPage, twoFactorLoginPage } from '../src/views/account-pages.ts';
 import { CSS } from '../src/views/css.ts';
 import { layout } from '../src/views/layout.ts';
@@ -53,6 +60,10 @@ beforeAll(async () => {
   );
   refreshArchiveMembers(db);
   requestClaim(db, 1, alice.id, 'I was OldTimer on Hexus, honest.');
+  const admin = findUserByName(db, 'admin');
+  if (!admin) throw new Error('no admin');
+  sendMessage(db, { senderId: alice.id, recipientId: admin.id, subject: 'Hello', body: 'Hi\n> quoted' });
+  sendMessage(db, { senderId: admin.id, recipientId: alice.id, subject: 'Re: Hello', body: 'Hi back' });
   staff = await loginAs(app, 'admin');
 });
 
@@ -106,6 +117,12 @@ describe('accessibility (axe, WCAG 2.2 AA)', () => {
     '/account',
     '/account/password',
     '/account/2fa',
+    '/messages',
+    '/messages/sent',
+    '/messages/new',
+    '/messages/new?reply=1',
+    '/messages/1',
+    '/messages/2',
   ])('%s has no violations for staff', async (path) => {
     expect(await audit((await staff.get(path)).text)).toEqual([]);
   });
