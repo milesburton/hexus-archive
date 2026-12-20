@@ -26,6 +26,7 @@
     "archive:fetch": "node dist/archive/cli-fetch.js",
     "archive:import": "node dist/archive/cli-import.js",
     "archive:warc": "node dist/archive/cli-warc.js",
+    "archive:hexusnet": "node dist/archive/cli-hexusnet.js",
     "docs:dev": "npm --prefix docs run dev",
     "docs:build": "npm --prefix docs run build"
   },
