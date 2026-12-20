@@ -11,6 +11,7 @@ import type {
   Role,
   SearchHit,
   SiteTotals,
+  SubscribedThread,
   Thread,
   ThreadWithForum,
   User,
@@ -242,7 +243,9 @@ export const findSessionUser = (db: Db, sessionId: string): User | undefined =>
               u.location, u.about, u.signature,
               (SELECT updated_at FROM avatars WHERE avatars.user_id = u.id) AS avatar_at,
               (SELECT COUNT(*) FROM private_messages m
-                WHERE m.recipient_id = u.id AND m.read_at IS NULL AND m.deleted_by_recipient = 0) AS unread_messages
+                WHERE m.recipient_id = u.id AND m.read_at IS NULL AND m.deleted_by_recipient = 0) AS unread_messages,
+              (SELECT COUNT(*) ${SUBSCRIPTION_JOINS}
+                WHERE ts.user_id = u.id AND ${SUBSCRIPTION_UPDATED}) AS subscription_updates
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = ? AND s.expires_at > ? AND u.banned_at IS NULL`,
     )
@@ -363,6 +366,49 @@ export const deleteMessageFor = (db: Db, id: number, userId: number): void => {
       'DELETE FROM private_messages WHERE id = ? AND deleted_by_sender = 1 AND deleted_by_recipient = 1',
     ).run(id);
   })();
+};
+
+// Thread subscriptions
+
+const SUBSCRIPTION_JOINS = `FROM thread_subscriptions ts JOIN threads t ON t.id = ts.thread_id
+  LEFT JOIN thread_reads r ON r.user_id = ts.user_id AND r.thread_id = ts.thread_id`;
+/** A subscribed thread has news when someone posted after the member last read it (or subscribed). */
+const SUBSCRIPTION_UPDATED =
+  't.deleted_at IS NULL AND t.last_post_at > MAX(ts.created_at, COALESCE(r.read_at, 0))';
+
+export const subscribe = (db: Db, userId: number, threadId: number, t: number = now()): void => {
+  db.prepare(
+    'INSERT OR IGNORE INTO thread_subscriptions (user_id, thread_id, created_at) VALUES (?, ?, ?)',
+  ).run(userId, threadId, t);
+};
+
+export const unsubscribe = (db: Db, userId: number, threadId: number): void => {
+  db.prepare('DELETE FROM thread_subscriptions WHERE user_id = ? AND thread_id = ?').run(userId, threadId);
+};
+
+export const isSubscribed = (db: Db, userId: number, threadId: number): boolean =>
+  db
+    .prepare('SELECT 1 FROM thread_subscriptions WHERE user_id = ? AND thread_id = ?')
+    .get(userId, threadId) !== undefined;
+
+/** The member's subscribed threads, those with news first, then by latest post. */
+export const listSubscriptions = (db: Db, userId: number, requested: number): Page<SubscribedThread> => {
+  const total = (
+    db
+      .prepare(`SELECT COUNT(*) AS n ${SUBSCRIPTION_JOINS} WHERE ts.user_id = ? AND t.deleted_at IS NULL`)
+      .get(userId) as { n: number }
+  ).n;
+  const w = pageWindow(total, THREADS_PER_PAGE, requested);
+  const items = db
+    .prepare(
+      `SELECT t.*, f.name AS forum_name, f.is_archive AS forum_is_archive,
+              (${SUBSCRIPTION_UPDATED}) AS updated
+       ${SUBSCRIPTION_JOINS} JOIN forums f ON f.id = t.forum_id
+       WHERE ts.user_id = ? AND t.deleted_at IS NULL
+       ORDER BY updated DESC, t.last_post_at DESC, t.id DESC LIMIT ? OFFSET ?`,
+    )
+    .all(userId, w.limit, w.offset) as SubscribedThread[];
+  return { items, page: w.page, pages: w.pages, total };
 };
 
 // Visits, read markers and who's online
@@ -609,6 +655,7 @@ export const createThread = (
       t,
     );
     db.prepare('UPDATE users SET post_count = post_count + 1 WHERE id = ?').run(input.user.id);
+    subscribe(db, input.user.id, threadId, t);
     return threadId;
   })();
 
@@ -686,6 +733,7 @@ export const addReply = (
       input.threadId,
     );
     db.prepare('UPDATE users SET post_count = post_count + 1 WHERE id = ?').run(input.user.id);
+    subscribe(db, input.user.id, input.threadId, t);
     return postId;
   })();
 
@@ -780,24 +828,102 @@ export const toFtsQuery = (input: string): string | null => {
   return terms.length === 0 ? null : terms.map((t) => `"${t}"`).join(' ');
 };
 
-export const searchPosts = (db: Db, input: string, requested: number): Page<SearchHit> => {
-  const query = toFtsQuery(input);
-  if (query === null) return { items: [], page: 1, pages: 1, total: 0 };
-  const from = `FROM posts_fts f
-    JOIN posts p ON p.id = f.rowid
-    JOIN threads t ON t.id = p.thread_id
-    WHERE posts_fts MATCH ? AND p.deleted_at IS NULL AND t.deleted_at IS NULL`;
-  const total = (db.prepare(`SELECT COUNT(*) AS n ${from}`).get(query) as { n: number }).n;
+export type SearchInput = {
+  readonly q: string;
+  readonly author: string;
+  readonly forumId: number | null;
+  readonly titlesOnly: boolean;
+};
+
+export const EMPTY_SEARCH: SearchInput = { q: '', author: '', forumId: null, titlesOnly: false };
+
+const NO_RESULTS: Page<SearchHit> = { items: [], page: 1, pages: 1, total: 0 };
+
+const likePattern = (term: string): string => `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+type Query = {
+  readonly from: string;
+  readonly params: readonly unknown[];
+  readonly select: string;
+  readonly order: string;
+};
+
+/** Thread titles containing every word, optionally by thread starter and board. */
+const titleQuery = (input: SearchInput): Query | null => {
+  const words = input.q
+    .split(/\s+/)
+    .filter((w) => w.length > 0)
+    .slice(0, 12);
+  if (words.length === 0 && !input.author) return null;
+  const where = ['t.deleted_at IS NULL'];
+  const params: unknown[] = [];
+  for (const w of words) {
+    where.push("t.title LIKE ? ESCAPE '\\'");
+    params.push(likePattern(w));
+  }
+  if (input.author) {
+    where.push('t.author = ? COLLATE NOCASE');
+    params.push(input.author);
+  }
+  if (input.forumId !== null) {
+    where.push('t.forum_id = ?');
+    params.push(input.forumId);
+  }
+  return {
+    from: `FROM threads t JOIN forums f ON f.id = t.forum_id WHERE ${where.join(' AND ')}`,
+    params,
+    select: `NULL AS post_id, t.id AS thread_id, t.title AS thread_title, f.name AS forum_name,
+             t.author, t.created_at, '' AS snippet`,
+    order: 't.last_post_at DESC, t.id DESC',
+  };
+};
+
+/** Posts matching the words (best first), or all of an author's posts (newest first). */
+const postQuery = (input: SearchInput): Query | null => {
+  const match = toFtsQuery(input.q);
+  if (match === null && !input.author) return null;
+  const where = ['p.deleted_at IS NULL', 't.deleted_at IS NULL'];
+  const params: unknown[] = [];
+  if (match !== null) {
+    where.push('posts_fts MATCH ?');
+    params.push(match);
+  }
+  if (input.author) {
+    // Two partial indexes cover authors, one for recovered posts and one for live ones; an OR scans every post.
+    where.push(
+      `p.id IN (SELECT id FROM posts WHERE is_archived = 1 AND author = ? COLLATE NOCASE
+                UNION ALL SELECT id FROM posts WHERE is_archived = 0 AND author = ? COLLATE NOCASE)`,
+    );
+    params.push(input.author, input.author);
+  }
+  if (input.forumId !== null) {
+    where.push('t.forum_id = ?');
+    params.push(input.forumId);
+  }
+  return {
+    from: `FROM ${match !== null ? 'posts_fts JOIN posts p ON p.id = posts_fts.rowid' : 'posts p'}
+      JOIN threads t ON t.id = p.thread_id JOIN forums f ON f.id = t.forum_id
+      WHERE ${where.join(' AND ')}`,
+    params,
+    select: `p.id AS post_id, t.id AS thread_id, t.title AS thread_title, f.name AS forum_name, p.author, p.created_at,
+             ${match !== null ? `snippet(posts_fts, 0, '${MARK_START}', '${MARK_END}', '…', 24)` : "substr(p.body, 1, 200) || CASE WHEN length(p.body) > 200 THEN '…' ELSE '' END"} AS snippet`,
+    order: match !== null ? 'rank' : 'p.created_at DESC, p.id DESC',
+  };
+};
+
+export const search = (db: Db, input: SearchInput, requested: number): Page<SearchHit> => {
+  const query = input.titlesOnly ? titleQuery(input) : postQuery(input);
+  if (query === null) return NO_RESULTS;
+  const total = (db.prepare(`SELECT COUNT(*) AS n ${query.from}`).get(...query.params) as { n: number }).n;
   const w = pageWindow(total, RESULTS_PER_PAGE, requested);
   const items = db
-    .prepare(
-      `SELECT p.id AS post_id, t.id AS thread_id, t.title AS thread_title, p.author, p.created_at,
-              snippet(posts_fts, 0, '${MARK_START}', '${MARK_END}', '…', 24) AS snippet
-       ${from} ORDER BY rank LIMIT ? OFFSET ?`,
-    )
-    .all(query, w.limit, w.offset) as SearchHit[];
+    .prepare(`SELECT ${query.select} ${query.from} ORDER BY ${query.order} LIMIT ? OFFSET ?`)
+    .all(...query.params, w.limit, w.offset) as SearchHit[];
   return { items, page: w.page, pages: w.pages, total };
 };
+
+export const searchPosts = (db: Db, q: string, requested: number): Page<SearchHit> =>
+  search(db, { ...EMPTY_SEARCH, q }, requested);
 
 export const siteTotals = (db: Db): SiteTotals =>
   db

@@ -41,6 +41,11 @@ export const FLASH_MESSAGES: Readonly<Record<string, Flash>> = {
   'avatar-removed': { kind: 'ok', text: 'Your avatar is removed. You have the generated one again.' },
   'message-sent': { kind: 'ok', text: 'Your message has been sent.' },
   'message-deleted': { kind: 'ok', text: 'Message deleted.' },
+  subscribed: {
+    kind: 'ok',
+    text: 'Subscribed. New replies will show under Subscriptions at the top of the page.',
+  },
+  unsubscribed: { kind: 'ok', text: 'You are no longer subscribed to that thread.' },
   'slow-down': {
     kind: 'error',
     text: 'You are doing that too often. Please wait a few minutes and try again.',

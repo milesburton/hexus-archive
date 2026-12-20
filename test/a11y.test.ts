@@ -90,6 +90,8 @@ describe('accessibility (axe, WCAG 2.2 AA)', () => {
     '/members/archive',
     '/members/archive/1',
     '/search?q=hello',
+    '/search?q=thread&author=alice&forum=1&titles=1',
+    '/search?author=OldTimer',
     '/new',
     '/about',
     '/register',
@@ -123,6 +125,7 @@ describe('accessibility (axe, WCAG 2.2 AA)', () => {
     '/messages/new?reply=1',
     '/messages/1',
     '/messages/2',
+    '/subscriptions',
   ])('%s has no violations for staff', async (path) => {
     expect(await audit((await staff.get(path)).text)).toEqual([]);
   });

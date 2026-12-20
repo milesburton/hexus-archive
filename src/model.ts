@@ -23,7 +23,11 @@ export type User = {
   readonly avatar_at: number | null;
   /** Unread private messages; only filled in for the signed-in member. */
   readonly unread_messages?: number;
+  /** Subscribed threads with posts the member has not read; only for the signed-in member. */
+  readonly subscription_updates?: number;
 };
+
+export type SubscribedThread = ThreadWithForum & { readonly updated: number };
 
 export type PrivateMessage = {
   readonly id: number;
@@ -143,9 +147,11 @@ export type ModLogEntry = {
 };
 
 export type SearchHit = {
-  readonly post_id: number;
+  /** Null for a "titles only" result, which links to the thread. */
+  readonly post_id: number | null;
   readonly thread_id: number;
   readonly thread_title: string;
+  readonly forum_name: string;
   readonly author: string;
   readonly created_at: number;
   readonly snippet: string;

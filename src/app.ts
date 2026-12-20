@@ -9,6 +9,7 @@ import { postingRoutes } from './routes/posting.ts';
 import { profileRoutes } from './routes/profile.ts';
 import { publicRoutes } from './routes/public.ts';
 import { staffRoutes } from './routes/staff.ts';
+import { subscriptionRoutes } from './routes/subscriptions.ts';
 import { createRateLimiter } from './security.ts';
 import { accountGate, type Deps, renderError, securityHeaders, sessionAndCsrf, trackVisits } from './web.ts';
 
@@ -48,6 +49,7 @@ export const createApp = ({
   app.use(authRoutes(deps));
   app.use(profileRoutes(deps));
   app.use(messageRoutes(deps));
+  app.use(subscriptionRoutes(deps));
   app.use(accountRoutes(deps));
   app.use(postingRoutes(deps));
   app.use(staffRoutes(deps));

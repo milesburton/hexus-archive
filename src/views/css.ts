@@ -218,6 +218,15 @@ export const CSS = `
   .honeypot { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
   dl.profile { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; padding: 12px; font-size: 0.8125rem; }
   dl.profile dt { font-weight: bold; }
+  .search-form { padding: 10px; display: grid; gap: 8px; background: #e8eef5; border-bottom: 1px solid #c9d4e1; }
+  .search-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 12px; }
+  .search-fields label { display: block; font-weight: bold; font-size: 0.8125rem; margin-bottom: 2px; }
+  .search-fields input, .search-fields select { width: 100%; box-sizing: border-box; min-height: 28px; }
+  .search-options { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  .search-options .btn { margin-top: 0; }
+  .search-form .hint { margin: 0; }
+  label.check { font-size: 0.8125rem; display: inline-flex; gap: 6px; align-items: center; }
+  .thread-tools { display: flex; gap: 10px; align-items: center; justify-content: flex-end; padding: 4px 10px; font-size: 0.75rem; color: #4a5866; background: #e8eef5; border-bottom: 1px solid #c9d4e1; }
   dl.pm-meta { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 0.8125rem; background: #e8eef5; border-bottom: 1px solid #c9d4e1; }
   dl.pm-meta dt { font-weight: bold; color: #4a5866; }
   .pm-body { padding: 12px; background: #f5f7fa; }

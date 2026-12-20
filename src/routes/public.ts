@@ -9,6 +9,7 @@ import {
   findThread,
   findUserById,
   indexVersion,
+  isSubscribed,
   listForumSummaries,
   listForums,
   listMembers,
@@ -21,7 +22,8 @@ import {
   POSTS_PER_PAGE,
   postPosition,
   readTimes,
-  searchPosts,
+  type SearchInput,
+  search,
   siteTotals,
   VISIT_GAP_SECONDS,
 } from '../repo.ts';
@@ -118,7 +120,11 @@ export const publicRoutes = ({ db, presence }: Deps): Router => {
     const posts = listPosts(db, thread.id, parsePage(req.query.page));
     const first = listPosts(db, thread.id, 1).items[0]?.id ?? null;
     if (user) markThreadRead(db, user.id, thread.id);
-    render(res, threadPage(context(res), thread, posts, first, canReply(user, thread), listForums(db)));
+    const subscribed = user ? isSubscribed(db, user.id, thread.id) : null;
+    render(
+      res,
+      threadPage(context(res), thread, posts, first, canReply(user, thread), listForums(db), subscribed),
+    );
   });
 
   router.get('/post/:id', (req, res) => {
@@ -142,8 +148,16 @@ export const publicRoutes = ({ db, presence }: Deps): Router => {
   });
 
   router.get('/search', (req, res) => {
-    const q = (typeof req.query.q === 'string' ? req.query.q : '').trim().slice(0, 200);
-    render(res, searchPage(q, searchPosts(db, q, parsePage(req.query.page))));
+    const text = (name: string, max: number): string =>
+      (typeof req.query[name] === 'string' ? String(req.query[name]) : '').trim().slice(0, max);
+    const forumId = parseId(req.query.forum);
+    const input: SearchInput = {
+      q: text('q', 200),
+      author: text('author', 50),
+      forumId: forumId !== null && findForum(db, forumId) ? forumId : null,
+      titlesOnly: req.query.titles === '1',
+    };
+    render(res, searchPage(input, search(db, input, parsePage(req.query.page)), listForums(db)));
   });
 
   router.get('/about', (_req, res) => {

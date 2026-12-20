@@ -421,7 +421,7 @@ describe('search', () => {
   it('finds posts and highlights matches', async () => {
     aliceThread();
     const res = await request(app).get('/search?q=first');
-    expect(res.text).toContain('1 result for');
+    expect(res.text).toContain('1 post matching');
     expect(res.text).toContain('<mark>First</mark>');
   });
 

@@ -10,13 +10,14 @@ import type {
   ReportView,
   SearchHit,
   SiteTotals,
+  SubscribedThread,
   Thread,
   ThreadWithForum,
   User,
 } from '../model.ts';
 import { ROLES } from '../model.ts';
 import { canBan, canChangeRole, canDeletePost, canEditPost, canReport, isModerator } from '../permissions.ts';
-import type { OnlineMember } from '../repo.ts';
+import type { OnlineMember, SearchInput } from '../repo.ts';
 import { POSTS_PER_PAGE, SNIPPET_MARKS } from '../repo.ts';
 import { avatarHref, uploadedAvatarHref, userAvatarHref } from './avatar.ts';
 import {
@@ -256,6 +257,15 @@ const postActions = (ctx: Context, post: PostWithAuthor, thread: Thread, isFirst
   </div>`;
 };
 
+const subscribeBar = (ctx: Context, threadId: number, subscribed: boolean): Html =>
+  html`<div class="thread-tools">${
+    subscribed
+      ? html`<span>You are subscribed to this thread.</span>`
+      : html`<span>Subscribe to be told about new replies.</span>`
+  }
+  <form class="inline-form" method="post" action="/thread/${threadId}/${subscribed ? 'unsubscribe' : 'subscribe'}">${csrfField(ctx)}
+    <button class="btn-small" type="submit">${subscribed ? 'Unsubscribe' : 'Subscribe'}</button></form></div>`;
+
 const modTools = (ctx: Context, thread: ThreadWithForum, forums: readonly Forum[]): Html =>
   isModerator(ctx.user)
     ? html`<div class="mod-tools" role="group" aria-label="Moderator tools">
@@ -339,6 +349,7 @@ export const threadPage = (
   firstPostId: number | null,
   replyAllowed: boolean,
   forums: readonly Forum[],
+  subscribed: boolean | null = null,
 ): PageSpec => {
   const startIndex = (posts.page - 1) * POSTS_PER_PAGE;
   const notice = thread.is_archived
@@ -358,6 +369,7 @@ export const threadPage = (
     <h1 id="thread-title" class="blockhead-title">${thread.title}</h1>
     <span class="sub">${thread.forum_name} · ${plural(posts.total, 'post')}</span>
   </div>
+  ${subscribed === null ? '' : subscribeBar(ctx, thread.id, subscribed)}
   ${posts.items.map((p, i) => postbit(ctx, thread, p, startIndex + i + 1, i, firstPostId))}
   ${modTools(ctx, thread, forums)}
 </section>
@@ -574,34 +586,113 @@ const highlight = (snippet: string): Html =>
     return html`<mark>${hit}</mark>${rest}`;
   })}`;
 
-export const searchPage = (q: string, results: Page<SearchHit>): PageSpec => ({
-  title: q ? `Search: ${q}` : 'Search',
-  nav: 'search',
-  search: q,
-  crumbs: [{ label: 'Search' }],
-  body: html`
+const searchQuery = (input: SearchInput): string => {
+  const params = new URLSearchParams();
+  if (input.q) params.set('q', input.q);
+  if (input.author) params.set('author', input.author);
+  if (input.forumId !== null) params.set('forum', String(input.forumId));
+  if (input.titlesOnly) params.set('titles', '1');
+  return params.toString();
+};
+
+const searchSummary = (input: SearchInput, total: number, forums: readonly Forum[]): string =>
+  [
+    plural(total, input.titlesOnly ? 'thread' : 'post'),
+    input.q ? (input.titlesOnly ? `with “${input.q}” in the title` : `matching “${input.q}”`) : '',
+    input.author ? `by ${input.author}` : '',
+    input.forumId !== null ? `in ${forums.find((f) => f.id === input.forumId)?.name ?? 'that board'}` : '',
+  ]
+    .filter((p) => p.length > 0)
+    .join(' ');
+
+export const searchPage = (
+  input: SearchInput,
+  results: Page<SearchHit>,
+  forums: readonly Forum[],
+): PageSpec => {
+  const asked = input.q.length > 0 || input.author.length > 0;
+  return {
+    title: input.q ? `Search: ${input.q}` : input.author ? `Search: posts by ${input.author}` : 'Search',
+    nav: 'search',
+    search: input.q,
+    crumbs: [{ label: 'Search' }],
+    body: html`
 <section class="block" aria-labelledby="search-title">
   <h1 class="blockhead" id="search-title">Search</h1>
-  <div class="search-bar">
-    <form method="get" action="/search" role="search" aria-label="Search all posts">
-      <label for="search-q" class="visually-hidden">Search threads and posts</label>
-      <input id="search-q" type="search" name="q" value="${q}" placeholder="Search threads and posts…">
+  <form class="search-form" method="get" action="/search" role="search" aria-label="Search the forums">
+    <div class="search-fields">
+      <div>
+        <label for="search-q">Words</label>
+        <input id="search-q" type="search" name="q" value="${input.q}" maxlength="200">
+      </div>
+      <div>
+        <label for="search-author">Posted by</label>
+        <input id="search-author" type="text" name="author" value="${input.author}" maxlength="50" autocomplete="off">
+      </div>
+      <div>
+        <label for="search-forum">Board</label>
+        <select id="search-forum" name="forum">
+          <option value="">All boards</option>
+          ${forums.map((f) => html`<option value="${f.id}"${f.id === input.forumId ? html` selected` : ''}>${f.name}</option>`)}
+        </select>
+      </div>
+    </div>
+    <div class="search-options">
+      <label class="check"><input type="checkbox" name="titles" value="1"${input.titlesOnly ? html` checked` : ''}> Search thread titles only</label>
       <button class="btn" type="submit">Search</button>
-    </form>
-  </div>
-  ${q ? html`<p class="notice" role="status">${plural(results.total, 'result')} for “${q}”</p>` : ''}
+    </div>
+    <p class="hint">Give some words, a member's name, or both. With only a name you get their posts, newest first.</p>
+  </form>
+  ${asked ? html`<p class="notice" role="status">${searchSummary(input, results.total, forums)}</p>` : ''}
   ${
     results.items.length > 0
       ? html`<ol class="results">${results.items.map(
           (r) => html`<li class="postbit alt2"><div class="postbody">
-        <a class="thread-title" href="/post/${r.post_id}">${r.thread_title}</a>
-        <div class="thread-meta">${r.author}, ${time(r.created_at)}</div>
-        <p>${highlight(r.snippet)}</p></div></li>`,
+        <a class="thread-title" href="${r.post_id === null ? `/thread/${r.thread_id}` : `/post/${r.post_id}`}">${r.thread_title}</a>
+        <div class="thread-meta">${r.author}, ${time(r.created_at)} · ${r.forum_name}</div>
+        ${r.snippet ? html`<p>${highlight(r.snippet)}</p>` : ''}</div></li>`,
         )}</ol>`
       : ''
   }
 </section>
-${q ? pagination(`/search?q=${encodeURIComponent(q)}`, results.page, results.pages, 'Result pages') : ''}`,
+${asked ? pagination(`/search?${searchQuery(input)}`, results.page, results.pages, 'Result pages') : ''}`,
+  };
+};
+
+// Subscriptions
+
+export const subscriptionsPage = (ctx: Context, threads: Page<SubscribedThread>): PageSpec => ({
+  title: 'Subscribed threads',
+  crumbs: [{ label: 'Subscribed threads' }],
+  body: html`
+<section class="block" aria-labelledby="subs-title">
+  <div class="blockhead">
+    <h1 id="subs-title" class="blockhead-title">Subscribed threads</h1>
+    <span class="sub">${plural(threads.total, 'thread')}</span>
+  </div>
+  <p class="notice">You follow threads you start or reply to. Threads with replies you have not read are listed first, in bold.</p>
+  <table class="threads">
+    <thead><tr><th scope="col" class="icon-col"><span class="visually-hidden">Status</span></th><th scope="col">Thread</th><th scope="col" class="hide-narrow last-col">Last post</th><th scope="col"><span class="visually-hidden">Unsubscribe</span></th></tr></thead>
+    <tbody>
+    ${
+      threads.items.length === 0
+        ? html`<tr><td colspan="4" class="empty">You are not following any threads. Use "Subscribe" on a thread to follow it.</td></tr>`
+        : threads.items.map(
+            (t, i) => html`<tr class="${i % 2 === 0 ? 'alt1' : 'alt2'}">
+      <td class="icon-col">${threadIcon(threadState(t, t.updated === 1))}</td>
+      <td><a class="thread-title${t.updated ? ' unread' : ''}" href="/thread/${t.id}">${t.title}</a>
+        <div class="thread-meta">in <a href="/forum/${t.forum_id}">${t.forum_name}</a> · ${t.reply_count === 1 ? '1 reply' : `${t.reply_count.toLocaleString('en-GB')} replies`}</div></td>
+      <td class="thread-meta hide-narrow last-col">${time(t.last_post_at)}</td>
+      <td><form class="inline-form" method="post" action="/thread/${t.id}/unsubscribe">${csrfField(ctx)}
+        <input type="hidden" name="next" value="/subscriptions">
+        <button class="btn-small" type="submit">Unsubscribe<span class="visually-hidden"> from ${t.title}</span></button></form></td>
+    </tr>`,
+          )
+    }
+    </tbody>
+  </table>
+</section>
+${pagination('/subscriptions', threads.page, threads.pages, 'Subscription pages')}`,
 });
 
 // Moderation

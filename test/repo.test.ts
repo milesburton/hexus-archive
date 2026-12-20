@@ -55,7 +55,7 @@ beforeEach(async () => {
 describe('schema', () => {
   it('seeds the community boards and is safe to migrate twice', () => {
     expect(listForumSummaries(db).map((f) => f.name)).toContain('General Discussion');
-    expect(migrate(db)).toBe(10);
+    expect(migrate(db)).toBe(11);
     expect(listForumSummaries(db)).toHaveLength(5);
   });
 

@@ -242,6 +242,17 @@ const MIGRATIONS: readonly string[] = [
   CREATE INDEX idx_pm_sent  ON private_messages(sender_id, created_at DESC) WHERE deleted_by_sender = 0;
   CREATE INDEX idx_pm_unread ON private_messages(recipient_id) WHERE read_at IS NULL AND deleted_by_recipient = 0;
   `,
+  // Thread subscriptions, and finding live members' posts by author (archived posts have their own index).
+  `
+  CREATE TABLE thread_subscriptions (
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    thread_id  INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, thread_id)
+  ) WITHOUT ROWID;
+  CREATE INDEX idx_subscriptions_thread ON thread_subscriptions(thread_id);
+  CREATE INDEX idx_posts_live_author ON posts(author COLLATE NOCASE, created_at) WHERE is_archived = 0;
+  `,
 ];
 
 export const migrate = (db: Db): number => {
