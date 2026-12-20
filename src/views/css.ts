@@ -102,6 +102,7 @@ export const CSS = `
   .tabs ul { list-style: none; display: flex; gap: 4px; margin: 0 0 6px; padding: 0; }
   .tabs li > a, .tabs li > span { display: inline-block; padding: 6px 12px; font-size: 0.8125rem; font-weight: bold; border: 1px solid #ccc; border-bottom: none; background: #eee; color: #1f5a8f; }
   .tabs li > span[aria-current="page"] { background: #fff; color: #222; }
+  .profile-hint { padding: 0 12px 8px; margin: 0; }
   .claimed { font-size: 0.75rem; color: #555; }
   .inline-list { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0; margin: 0; }
   .link-list { list-style: none; padding: 6px 10px; margin: 0; }

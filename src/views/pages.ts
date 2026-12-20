@@ -16,7 +16,7 @@ import type {
 import { ROLES } from '../model.ts';
 import { canBan, canChangeRole, canDeletePost, canEditPost, canReport, isModerator } from '../permissions.ts';
 import { POSTS_PER_PAGE, SNIPPET_MARKS } from '../repo.ts';
-import { formError, pagination, plural, postBody, roleBadge, time } from './components.ts';
+import { formError, monthYear, pagination, plural, postBody, roleBadge, time } from './components.ts';
 import { type Context, csrfField, type PageSpec } from './layout.ts';
 import { claimsSection, memberTabs } from './member-pages.ts';
 
@@ -184,7 +184,7 @@ export const threadPage = (
         ${
           p.archive_member_id !== null && p.archive_post_count !== null
             ? html`<div class="post-count-sm">${plural(p.archive_post_count, 'post')} recovered</div>
-        ${p.archive_first_post_at !== null ? html`<div class="post-count-sm">Posting since ${time(p.archive_first_post_at)}</div>` : ''}
+        ${p.archive_first_post_at !== null ? html`<div class="post-count-sm">Posting since ${monthYear(p.archive_first_post_at)}</div>` : ''}
         ${p.archive_claimed_by !== null ? html`<div class="post-count-sm"><a href="/member/${p.archive_claimed_by}">Back here now</a></div>` : ''}`
             : ''
         }

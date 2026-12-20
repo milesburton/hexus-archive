@@ -17,6 +17,16 @@ export const time = (unix: number | null): Html =>
     ? html`never`
     : html`<time datetime="${new Date(unix * 1000).toISOString()}">${formatDate(unix)}</time>`;
 
+const MONTH_YEAR = new Intl.DateTimeFormat('en-GB', {
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'Europe/London',
+});
+
+/** "Aug 2006", for "posting since" and member lists. */
+export const monthYear = (unix: number | null): string =>
+  unix === null ? 'unknown' : MONTH_YEAR.format(new Date(unix * 1000));
+
 export const plural = (n: number, word: string): string =>
   `${n.toLocaleString('en-GB')} ${word}${n === 1 ? '' : 's'}`;
 

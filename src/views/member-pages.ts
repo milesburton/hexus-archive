@@ -1,16 +1,13 @@
 import { type Html, html } from '../html.ts';
 import type { ArchiveMember, BoardCount, ClaimView, MemberPost, MemberThread } from '../members.ts';
 import type { Page } from '../model.ts';
-import { formatDate, pagination, plural, time } from './components.ts';
+import { monthYear, pagination, plural, time } from './components.ts';
 import { type Context, csrfField, type PageSpec } from './layout.ts';
 
 const excerpt = (body: string, max = 280): string => {
   const flat = body.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
-
-const monthYear = (unix: number | null): string =>
-  unix === null ? 'unknown' : formatDate(unix).replace(/^\d+ /, '').replace(/,.*$/, '');
 
 /** Tabs between the live members and the original ones. */
 export const memberTabs = (
@@ -126,7 +123,7 @@ export const archiveMemberPage = (
         : ''
     }
   </dl>
-  <p class="hint">Counts are of the posts recovered so far, not the member's total on the original forum.</p>
+  <p class="hint profile-hint">Counts are of the posts recovered so far, not the member's total on the original forum.</p>
   ${claimBlock(ctx, member, claim)}
 </section>
 ${
