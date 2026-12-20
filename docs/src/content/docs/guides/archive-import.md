@@ -81,6 +81,28 @@ npm run archive:warc -- --list warc-urls.txt           # one path or URL per lin
   fetcher leaves out any page already held from a WARC file, and counts a WARC printable page as
   covering its thread.
 
+## hexus.net articles
+
+The news and reviews site, hexus.net, stopped publishing on 1 November 2021 but is still online, so
+its articles are copied from the site itself rather than from the Wayback Machine (which keeps its
+whole allowance for the forum). `npm run archive:hexusnet`:
+
+1. Walks each section's listing back to its oldest page, tech first, then gaming, business, ce and
+   mobile. Listings page backwards with `/<section>/?end=<unix time>`; made-up values return 404, so
+   the walk follows each page's own "older" link. If that link is missing it works out the next one
+   from the last article's date (UK time) plus one second. Every article found goes to
+   `data/archive/hexusnet/articles.jsonl` with its title, summary, listing date and the forum thread
+   it was discussed in.
+2. Saves every article, tech news first, then reviews, features and the rest, newest first, and
+   every page of long reviews (found in the "Page Jump" menu) as `raw/<id>-p<page>.html.gz`, listed in
+   `fetched.jsonl`.
+
+One request at a time, at least 2 seconds apart (`ARCHIVE_HEXUSNET_INTERVAL_MS`). 200 and 404 are
+final; anything else is tried again on the next run. Listing progress is kept in `listing.json`.
+
+The pages are kept untouched as a backup. How they are shown on this site has not been decided:
+the articles are Hexus's own work, not members' posts.
+
 ## Running it on the server
 
 Each source runs as its own systemd service. When a run ends, systemd starts it again after a
@@ -93,6 +115,7 @@ stopped. One unit per source, all alike apart from the script and the pause:
 | `hexus-archive-recover` | `cli-fetch.js` | 10 minutes |
 | `hexus-archive-cc` | `cli-cc.js` | 1 hour |
 | `hexus-archive-static` | `cli-static.js` | 1 hour |
+| `hexus-archive-hexusnet` | `cli-hexusnet.js` | 1 hour |
 | `hexus-archive-import` | `cli-import.js` | 30 minutes, so posts appear as they arrive |
 
 ```ini

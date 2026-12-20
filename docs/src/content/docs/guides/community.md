@@ -52,6 +52,11 @@ Members edit these under **Your account → Profile** (`/account/profile`):
   10 minutes. Nobody can message themselves, a banned member or a name that is not a member here.
   Original members can be messaged once they have joined and claimed their name.
 - Only the sender and the recipient can open a message. Staff cannot read them.
+- **Blocked members** (`/messages/blocked`): a member can block others, there or with the button on
+  their profile. A blocked member cannot send them messages (they are told the recipient "is not
+  accepting private messages from you"), and messages they sent earlier are hidden from the inbox
+  and the unread count until they are unblocked. A block works one way. Moderators and
+  administrators cannot be blocked, and a block never stops staff, so notices always arrive.
 
 ## Subscriptions
 
@@ -88,6 +93,7 @@ about 3 s, because every match is ranked.
 | `avatars` | migration 9 | Uploaded avatars, as image data |
 | `private_messages` | migration 10 | Messages, with a deleted flag for each side |
 | `thread_subscriptions` | migration 11 | Who follows which thread, and since when |
+| `user_blocks` | migration 12 | Who has blocked whom from sending them private messages |
 
 Migration 11 also adds `idx_posts_live_author`. With the archive's `idx_posts_author`, it lets
 search find an author's posts without scanning the whole table.
