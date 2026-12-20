@@ -18,6 +18,7 @@ export default defineConfig({
             { label: 'Administering', slug: 'guides/administration' },
             { label: 'Recovering old posts', slug: 'guides/archive-import' },
             { label: 'Original members', slug: 'guides/original-members' },
+            { label: 'Look and community features', slug: 'guides/community' },
           ],
         },
         {
