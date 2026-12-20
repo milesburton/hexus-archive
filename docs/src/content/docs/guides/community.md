@@ -1,6 +1,6 @@
 ---
 title: Look and community features
-description: The mid-2000s forum skin, and what members can do: new posts, profiles, private messages, subscriptions and search.
+description: "The mid-2000s forum skin, and what members can do: new posts, profiles, private messages, subscriptions and search."
 ---
 
 The site is built to feel like an enthusiast forum from about 2006, in its own design: a navy and
