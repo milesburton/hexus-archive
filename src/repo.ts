@@ -22,7 +22,7 @@ export const MEMBERS_PER_PAGE = 50;
 export const RESULTS_PER_PAGE = 25;
 
 const USER_COLUMNS =
-  'id, username, email, role, joined_at, post_count, banned_at, ban_reason, must_change_password, totp_enabled_at';
+  'id, username, email, role, joined_at, post_count, banned_at, ban_reason, must_change_password, totp_enabled_at, last_activity_at, last_visit_at';
 
 // Users
 
@@ -236,11 +236,94 @@ export const findSessionUser = (db: Db, sessionId: string): User | undefined =>
   db
     .prepare(
       `SELECT u.id, u.username, u.email, u.role, u.joined_at, u.post_count, u.banned_at, u.ban_reason,
-              u.must_change_password, u.totp_enabled_at
+              u.must_change_password, u.totp_enabled_at, u.last_activity_at, u.last_visit_at
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = ? AND s.expires_at > ? AND u.banned_at IS NULL`,
     )
     .get(sessionId, now()) as User | undefined;
+
+// Visits, read markers and who's online
+
+/** A gap this long between requests starts a new visit. */
+export const VISIT_GAP_SECONDS = 15 * 60;
+const TOUCH_EVERY_SECONDS = 60;
+
+/**
+ * Records activity at most once a minute. When a member comes back after a gap, the end of their
+ * previous visit becomes their "last visit": posts after it are new to them.
+ */
+export const touchActivity = (db: Db, user: User, t: number = now()): User => {
+  const last = user.last_activity_at;
+  if (last !== null && t - last < TOUCH_EVERY_SECONDS) return user;
+  const lastVisit = last === null ? t : t - last >= VISIT_GAP_SECONDS ? last : (user.last_visit_at ?? last);
+  db.prepare('UPDATE users SET last_activity_at = ?, last_visit_at = ? WHERE id = ?').run(
+    t,
+    lastVisit,
+    user.id,
+  );
+  return { ...user, last_activity_at: t, last_visit_at: lastVisit };
+};
+
+/** "Mark all read": everything posted until now is no longer new. */
+export const markAllRead = (db: Db, userId: number, t: number = now()): void => {
+  db.prepare('UPDATE users SET last_visit_at = ? WHERE id = ?').run(t, userId);
+};
+
+export const markThreadRead = (db: Db, userId: number, threadId: number, t: number = now()): void => {
+  db.prepare(
+    `INSERT INTO thread_reads (user_id, thread_id, read_at) VALUES (?, ?, ?)
+     ON CONFLICT (user_id, thread_id) DO UPDATE SET read_at = excluded.read_at`,
+  ).run(userId, threadId, t);
+};
+
+/** When each of these threads was last read by the member. */
+export const readTimes = (
+  db: Db,
+  userId: number,
+  threadIds: readonly number[],
+): ReadonlyMap<number, number> =>
+  threadIds.length === 0
+    ? new Map()
+    : new Map(
+        (
+          db
+            .prepare(
+              `SELECT thread_id, read_at FROM thread_reads WHERE user_id = ? AND thread_id IN (${threadIds.map(() => '?').join(',')})`,
+            )
+            .all(userId, ...threadIds) as { thread_id: number; read_at: number }[]
+        ).map((r) => [r.thread_id, r.read_at]),
+      );
+
+/** Threads with posts after `since` that the member has not read since (user 0: a guest). */
+export const listNewThreads = (
+  db: Db,
+  userId: number,
+  since: number,
+  requested: number,
+): Page<ThreadWithForum> => {
+  const where = `FROM threads t JOIN forums f ON f.id = t.forum_id
+    LEFT JOIN thread_reads r ON r.user_id = ? AND r.thread_id = t.id
+    WHERE t.deleted_at IS NULL AND t.last_post_at > ? AND (r.read_at IS NULL OR r.read_at < t.last_post_at)`;
+  const total = (db.prepare(`SELECT COUNT(*) AS n ${where}`).get(userId, since) as { n: number }).n;
+  const w = pageWindow(total, THREADS_PER_PAGE, requested);
+  const items = db
+    .prepare(
+      `SELECT t.*, f.name AS forum_name, f.is_archive AS forum_is_archive ${where}
+       ORDER BY t.last_post_at DESC, t.id DESC LIMIT ? OFFSET ?`,
+    )
+    .all(userId, since, w.limit, w.offset) as ThreadWithForum[];
+  return { items, page: w.page, pages: w.pages, total };
+};
+
+export type OnlineMember = { readonly id: number; readonly username: string; readonly role: Role };
+
+export const listOnlineMembers = (db: Db, t: number = now()): readonly OnlineMember[] =>
+  db
+    .prepare(
+      `SELECT id, username, role FROM users
+       WHERE last_activity_at > ? AND banned_at IS NULL ORDER BY username COLLATE NOCASE`,
+    )
+    .all(t - VISIT_GAP_SECONDS) as OnlineMember[];
 
 export const deleteSession = (db: Db, sessionId: string): void => {
   db.prepare('DELETE FROM sessions WHERE id = ?').run(sessionId);
@@ -294,14 +377,9 @@ export const listForumSummaries = (db: Db): readonly ForumSummary[] => {
   });
 };
 
-/** Changes whenever this process writes or the importer adds posts: the key for caching the index. */
-export const indexVersion = (db: Db): string => {
-  const row = db.prepare('SELECT total_changes() AS c, (SELECT MAX(id) FROM posts) AS p').get() as {
-    c: number;
-    p: number | null;
-  };
-  return `${row.c}:${row.p ?? 0}`;
-};
+/** Moves whenever posts, threads, boards or members change (triggers in migration 8): the index's cache key. */
+export const indexVersion = (db: Db): string =>
+  String((db.prepare('SELECT n FROM content_version').get() as { n: number }).n);
 
 export const listForums = (db: Db): readonly Forum[] =>
   db.prepare('SELECT * FROM forums ORDER BY is_archive DESC, sort_order, name').all() as Forum[];

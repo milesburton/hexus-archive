@@ -185,6 +185,34 @@ const MIGRATIONS: readonly string[] = [
   UPDATE threads SET title = rtrim(substr(title, 1, length(title) - length(' - HEXUS.community discussion forums')))
   WHERE title LIKE '% - HEXUS.community discussion forums';
   `,
+  // Last visit and read markers (new posts since your last visit), and a counter that only
+  // content changes move, so caches are not reset by members' activity.
+  `
+  ALTER TABLE users ADD COLUMN last_activity_at INTEGER;
+  ALTER TABLE users ADD COLUMN last_visit_at INTEGER;
+  CREATE TABLE thread_reads (
+    user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    read_at   INTEGER NOT NULL,
+    PRIMARY KEY (user_id, thread_id)
+  ) WITHOUT ROWID;
+  CREATE INDEX idx_threads_last_post ON threads(last_post_at) WHERE deleted_at IS NULL;
+  CREATE INDEX idx_users_activity ON users(last_activity_at);
+
+  CREATE TABLE content_version (id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL);
+  INSERT INTO content_version VALUES (1, 0);
+  CREATE TRIGGER cv_posts_ins AFTER INSERT ON posts BEGIN UPDATE content_version SET n = n + 1; END;
+  CREATE TRIGGER cv_posts_del AFTER UPDATE OF deleted_at ON posts BEGIN UPDATE content_version SET n = n + 1; END;
+  CREATE TRIGGER cv_threads_ins AFTER INSERT ON threads BEGIN UPDATE content_version SET n = n + 1; END;
+  CREATE TRIGGER cv_threads_upd AFTER UPDATE OF deleted_at, forum_id, title, last_post_at ON threads
+    BEGIN UPDATE content_version SET n = n + 1; END;
+  CREATE TRIGGER cv_forums_ins AFTER INSERT ON forums BEGIN UPDATE content_version SET n = n + 1; END;
+  CREATE TRIGGER cv_forums_upd AFTER UPDATE ON forums BEGIN UPDATE content_version SET n = n + 1; END;
+  CREATE TRIGGER cv_forums_del AFTER DELETE ON forums BEGIN UPDATE content_version SET n = n + 1; END;
+  CREATE TRIGGER cv_users_ins AFTER INSERT ON users BEGIN UPDATE content_version SET n = n + 1; END;
+  CREATE TRIGGER cv_users_ban AFTER UPDATE OF banned_at ON users BEGIN UPDATE content_version SET n = n + 1; END;
+  CREATE TRIGGER cv_members_ins AFTER INSERT ON archive_members BEGIN UPDATE content_version SET n = n + 1; END;
+  `,
 ];
 
 export const migrate = (db: Db): number => {

@@ -44,6 +44,8 @@ const PAIRS: readonly (readonly [string, string, string])[] = [
   ['#ffffff', '#5a6b7d', 'archived badge'],
   ['#ffffff', '#2e6b3a', 'moderator badge'],
   ['#ffffff', '#1b4f8a', 'current page number'],
+  ['#8f3900', '#f5f7fa', 'administrators in who is online'],
+  ['#2e6b3a', '#f5f7fa', 'moderators in who is online'],
   ['#a32900', '#fff0f0', 'form errors'],
   ['#333333', '#fffbe6', 'notices'],
   ['#143d14', '#eef8ee', 'success messages'],

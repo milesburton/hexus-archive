@@ -1,5 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { Db } from './db.ts';
+import { createPresence } from './presence.ts';
 import { accountRoutes } from './routes/account.ts';
 import { authRoutes } from './routes/auth.ts';
 import { memberRoutes } from './routes/members.ts';
@@ -7,7 +8,7 @@ import { postingRoutes } from './routes/posting.ts';
 import { publicRoutes } from './routes/public.ts';
 import { staffRoutes } from './routes/staff.ts';
 import { createRateLimiter } from './security.ts';
-import { accountGate, type Deps, renderError, securityHeaders, sessionAndCsrf } from './web.ts';
+import { accountGate, type Deps, renderError, securityHeaders, sessionAndCsrf, trackVisits } from './web.ts';
 
 const MINUTE = 60_000;
 
@@ -30,13 +31,14 @@ export const createApp = ({
   trustProxy = 'loopback',
   limits = defaultLimits(),
 }: AppOptions): express.Express => {
-  const deps: Deps = { db, limits };
+  const deps: Deps = { db, limits, presence: createPresence() };
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', trustProxy);
   app.use(securityHeaders);
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
   app.use(sessionAndCsrf(db));
+  app.use(trackVisits(db, deps.presence));
   app.use(accountGate);
   app.use(publicRoutes(deps));
   app.use(memberRoutes(deps));

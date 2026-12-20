@@ -2,12 +2,13 @@ import { type Html, html, raw } from '../html.ts';
 import type { User } from '../model.ts';
 import { isAdmin, isModerator } from '../permissions.ts';
 import { avatarHref } from './avatar.ts';
-import { clock } from './components.ts';
+import { clock, time } from './components.ts';
 import { LOGO_MARK } from './icons.ts';
 
 export const SITE_NAME = 'Hexus Archive @ MilesBurton.com';
 
-export type Nav = 'forums' | 'search' | 'members' | 'register' | 'login' | 'moderation' | 'admin' | '';
+export type Nav =
+  'forums' | 'new' | 'search' | 'members' | 'register' | 'login' | 'moderation' | 'admin' | '';
 
 export type Crumb = { readonly label: string; readonly href?: string };
 
@@ -37,6 +38,7 @@ const userPanel = (ctx: Context, nav: Nav): Html =>
     ? html`<div class="welcome">
         <img class="welcome-avatar" src="${avatarHref(ctx.user.username)}" alt="" width="40" height="40">
         <div>Welcome back, <a href="/member/${ctx.user.id}"><strong>${ctx.user.username}</strong></a>.
+          ${ctx.user.last_visit_at !== null ? html`<div class="welcome-links">Last visit: ${time(ctx.user.last_visit_at)}</div>` : ''}
           <div class="welcome-links"><a href="/account">Your account</a>
             <form class="inline-form" method="post" action="/logout">${csrfField(ctx)}
               <button class="link-button" type="submit">Log out</button></form></div></div>
@@ -86,6 +88,7 @@ export const layout = (ctx: Context, spec: PageSpec, nowUnix = Math.floor(Date.n
 <nav id="navbar" aria-label="Main">
   <ul>
     ${tab(nav, 'forums', '/', 'Forums')}
+    ${tab(nav, 'new', '/new', 'New posts')}
     ${tab(nav, 'search', '/search', 'Search')}
     ${tab(nav, 'members', '/members', 'Members')}
     ${isModerator(ctx.user) ? tab(nav, 'moderation', '/mod', 'Moderation') : ''}
@@ -104,7 +107,7 @@ ${flashBox(ctx.flash)}
 ${spec.body}
 </main>
 <footer id="footer">
-  <div class="footer-links"><a href="/">Forums</a> · <a href="/members">Members</a> · <a href="/search">Search</a> · <a href="/about">About and removal requests</a> · <a href="#main">Top</a></div>
+  <div class="footer-links"><a href="/">Forums</a> · <a href="/new">New posts</a> · <a href="/members">Members</a> · <a href="/search">Search</a> · <a href="/about">About and removal requests</a> · <a href="#main">Top</a></div>
   <div class="footer-small">All times are UK time. The time now is ${clock(nowUnix)}.<br>
     ${SITE_NAME} · A home for former Hexus.net forum members · Not affiliated with Hexus or its former owners</div>
 </footer>

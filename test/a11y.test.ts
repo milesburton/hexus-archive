@@ -79,6 +79,7 @@ describe('accessibility (axe, WCAG 2.2 AA)', () => {
     '/members/archive',
     '/members/archive/1',
     '/search?q=hello',
+    '/new',
     '/about',
     '/register',
     '/login',
@@ -97,6 +98,8 @@ describe('accessibility (axe, WCAG 2.2 AA)', () => {
   it.each([
     '/mod',
     '/admin',
+    '/new',
+    '/',
     '/member/1',
     '/forum/1/new-thread',
     '/account',

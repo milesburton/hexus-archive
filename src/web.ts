@@ -2,7 +2,8 @@ import type { NextFunction, Request, Response } from 'express';
 import type { Db } from './db.ts';
 import type { User } from './model.ts';
 import { isModerator } from './permissions.ts';
-import { findSessionUser } from './repo.ts';
+import type { Presence } from './presence.ts';
+import { findSessionUser, touchActivity } from './repo.ts';
 import { parseCookies, type RateLimiter, randomToken, safeEqual } from './security.ts';
 import { type Context, type Flash, layout, type PageSpec } from './views/layout.ts';
 import { errorPage } from './views/pages.ts';
@@ -34,6 +35,7 @@ export const FLASH_MESSAGES: Readonly<Record<string, Flash>> = {
   'claim-taken': { kind: 'error', text: 'That name has already been claimed.' },
   'claim-linked': { kind: 'error', text: 'Your account is already linked to an original member.' },
   deleted: { kind: 'ok', text: 'Deleted.' },
+  'marked-read': { kind: 'ok', text: 'All posts are marked as read.' },
   'slow-down': {
     kind: 'error',
     text: 'You are doing that too often. Please wait a few minutes and try again.',
@@ -42,6 +44,7 @@ export const FLASH_MESSAGES: Readonly<Record<string, Flash>> = {
 
 export type Deps = {
   readonly db: Db;
+  readonly presence: Presence;
   readonly limits: {
     readonly login: RateLimiter;
     readonly twoFactor: RateLimiter;
@@ -136,6 +139,20 @@ export const sessionAndCsrf =
         'Your form expired or came from another site. Please go back, reload the page and try again.',
       );
       return;
+    }
+    next();
+  };
+
+const NOT_A_VISIT = /^\/(assets\/|avatar\/|healthz$)/;
+
+/** Keeps members' last-visit times and counts guests for "who's online". */
+export const trackVisits =
+  (db: Db, presence: Presence) =>
+  (req: Request, res: Response, next: NextFunction): void => {
+    if (!NOT_A_VISIT.test(req.path)) {
+      const user = currentUser(res);
+      if (user) res.locals.user = touchActivity(db, user);
+      else presence.seen(clientIp(req), Math.floor(Date.now() / 1000));
     }
     next();
   };

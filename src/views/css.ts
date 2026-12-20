@@ -81,7 +81,11 @@ export const CSS = `
   .last-col { width: 260px; font-size: 0.75rem; }
   .last-title { font-weight: bold; display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
   .status-icon { display: block; margin: 0 auto; }
+  .online-admin { color: #8f3900; font-weight: bold; }
+  .online-moderator { color: #2e6b3a; font-weight: bold; }
   .forum-name, .thread-title { font-weight: bold; font-size: 0.875rem; }
+  .threads .thread-title { font-weight: normal; }
+  .threads .thread-title.unread { font-weight: bold; }
   .forum-desc, .thread-meta { font-size: 0.75rem; color: #4a5866; margin-top: 1px; }
   .stat-label { display: block; color: #4a5866; font-size: 0.75rem; }
   .badge { color: #fff; font-size: 0.6875rem; font-weight: bold; padding: 1px 5px; border-radius: 2px; margin-right: 4px; }

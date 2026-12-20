@@ -24,6 +24,8 @@ const user = (id: number, role: Role = 'member', banned = false): User => ({
   ban_reason: banned ? 'spam' : null,
   must_change_password: 0,
   totp_enabled_at: null,
+  last_activity_at: null,
+  last_visit_at: null,
 });
 
 const forum = (isArchive = false): Forum => ({

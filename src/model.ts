@@ -14,6 +14,8 @@ export type User = {
   readonly ban_reason: string | null;
   readonly must_change_password: number;
   readonly totp_enabled_at: number | null;
+  readonly last_activity_at: number | null;
+  readonly last_visit_at: number | null;
 };
 
 export type Forum = {

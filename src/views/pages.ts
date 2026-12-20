@@ -16,6 +16,7 @@ import type {
 } from '../model.ts';
 import { ROLES } from '../model.ts';
 import { canBan, canChangeRole, canDeletePost, canEditPost, canReport, isModerator } from '../permissions.ts';
+import type { OnlineMember } from '../repo.ts';
 import { POSTS_PER_PAGE, SNIPPET_MARKS } from '../repo.ts';
 import { avatarHref } from './avatar.ts';
 import {
@@ -28,7 +29,16 @@ import {
   roleBadge,
   time,
 } from './components.ts';
-import { BOARD_LABELS, boardIcon, boardState, THREAD_LABELS, threadIcon, threadState } from './icons.ts';
+import {
+  BOARD_LABELS,
+  boardIcon,
+  boardState,
+  isUnread,
+  newSince,
+  THREAD_LABELS,
+  threadIcon,
+  threadState,
+} from './icons.ts';
 import { type Context, csrfField, type PageSpec } from './layout.ts';
 import { claimsSection, memberTabs } from './member-pages.ts';
 
@@ -40,9 +50,26 @@ const lastPost = (f: ForumSummary): Html =>
         <div class="thread-meta">${f.last_post_author ? html`by ${f.last_post_author}, ` : ''}${time(f.last_post_at)}</div>`
     : html`<span class="thread-meta">Never</span>`;
 
-const statsBlock = (totals: SiteTotals, ctx: Context): Html => html`
+export type Online = { readonly members: readonly OnlineMember[]; readonly guests: number };
+
+const onlineBlock = (online: Online): Html => {
+  const total = online.members.length + online.guests;
+  return html`<h3 class="thead">Currently active users: ${total.toLocaleString('en-GB')}
+    (${plural(online.members.length, 'member')} and ${plural(online.guests, 'guest')})</h3>
+  <div class="panel">${
+    online.members.length === 0
+      ? html`<p>No members are active right now.</p>`
+      : html`<ul class="inline-list online">${online.members.map(
+          (m) =>
+            html`<li><a href="/member/${m.id}"${m.role === 'member' ? '' : raw(` class="online-${m.role}"`)}>${m.username}</a></li>`,
+        )}</ul>`
+  }<p class="hint">Active in the last 15 minutes.</p></div>`;
+};
+
+const statsBlock = (totals: SiteTotals, ctx: Context, online: Online): Html => html`
 <section class="block" aria-labelledby="whats-on">
   <h2 class="blockhead" id="whats-on">What's going on?</h2>
+  ${onlineBlock(online)}
   <h3 class="thead">Statistics</h3>
   <div class="panel">
     <p>Threads: <strong>${totals.threads.toLocaleString('en-GB')}</strong> ·
@@ -60,14 +87,17 @@ const statsBlock = (totals: SiteTotals, ctx: Context): Html => html`
   <ul class="legend">
     ${(['active', 'quiet', 'archive'] as const).map((s) => html`<li>${boardIcon(s)} ${BOARD_LABELS[s]}</li>`)}
   </ul>
+  <p class="hint panel">${ctx.user ? 'New means posted since your last visit.' : 'New means posted in the last day. Log in to see what is new since your last visit.'}</p>
 </section>`;
 
 export const indexPage = (
   forums: readonly ForumSummary[],
   totals: SiteTotals,
   ctx: Context,
+  online: Online,
   nowUnix = Math.floor(Date.now() / 1000),
 ): PageSpec => {
+  const since = newSince(ctx.user, nowUnix);
   const categories = [...new Set(forums.map((f) => f.category))];
   const table = (category: string, i: number): Html => html`
 <section class="block" aria-labelledby="cat-${i}">
@@ -79,7 +109,7 @@ export const indexPage = (
       .filter((f) => f.category === category)
       .map(
         (f, j) => html`<tr class="${j % 2 === 0 ? 'alt1' : 'alt2'}">
-      <td class="icon-col">${boardIcon(boardState(f.is_archive === 1, f.last_post_at, nowUnix))}</td>
+      <td class="icon-col">${boardIcon(boardState(f.is_archive === 1, isUnread(f.last_post_at, since)))}</td>
       <td><a class="forum-name" href="/forum/${f.id}">${f.name}</a>
         <div class="forum-desc">${f.description}</div></td>
       <td class="hide-narrow last-col">${lastPost(f)}</td>
@@ -95,22 +125,52 @@ export const indexPage = (
     nav: 'forums',
     body: html`<h1 class="visually-hidden">Hexus Archive forums</h1>
 ${categories.map(table)}
-${statsBlock(totals, ctx)}`,
+${statsBlock(totals, ctx, online)}`,
   };
 };
 
 // Thread list
 
+const threadRow = (
+  t: Thread,
+  i: number,
+  unread: boolean,
+  board?: { readonly id: number; readonly name: string },
+): Html => html`<tr class="${i % 2 === 0 ? 'alt1' : 'alt2'}">
+      <td class="icon-col">${threadIcon(threadState(t, unread))}</td>
+      <td>
+        ${t.is_sticky ? html`<span class="badge badge-sticky">Sticky</span>` : ''}
+        ${t.is_locked ? html`<span class="badge badge-archived">Locked</span>` : ''}
+        <a class="thread-title${unread ? ' unread' : ''}" href="/thread/${t.id}">${t.title}</a>
+        <div class="thread-meta">${t.author}, ${time(t.created_at)}${board ? html` · in <a href="/forum/${board.id}">${board.name}</a>` : ''}</div>
+      </td>
+      <td class="thread-meta hide-narrow last-col">${time(t.last_post_at)}</td>
+      <td class="num">${t.reply_count.toLocaleString('en-GB')}</td>
+    </tr>`;
+
+const THREAD_HEAD = html`<thead><tr><th scope="col" class="icon-col"><span class="visually-hidden">Status</span></th><th scope="col">Thread / Thread starter</th><th scope="col" class="hide-narrow last-col">Last post</th><th scope="col" class="num">Replies</th></tr></thead>`;
+
+const threadLegend = html`<section class="block legend-block" aria-labelledby="thread-legend">
+  <h2 class="thead" id="thread-legend">Icon legend</h2>
+  <ul class="legend">
+    ${(['active', 'quiet', 'hot', 'sticky', 'locked'] as const).map((s) => html`<li>${threadIcon(s)} ${THREAD_LABELS[s]}</li>`)}
+  </ul>
+</section>`;
+
 export const forumPage = (
+  ctx: Context,
   forum: Forum,
   threads: Page<Thread>,
   canStart: boolean,
+  reads: ReadonlyMap<number, number>,
   nowUnix = Math.floor(Date.now() / 1000),
-): PageSpec => ({
-  title: threads.page > 1 ? `${forum.name} (page ${threads.page})` : forum.name,
-  nav: 'forums',
-  crumbs: [{ label: forum.name }],
-  body: html`
+): PageSpec => {
+  const since = newSince(ctx.user, nowUnix);
+  return {
+    title: threads.page > 1 ? `${forum.name} (page ${threads.page})` : forum.name,
+    nav: 'forums',
+    crumbs: [{ label: forum.name }],
+    body: html`
 ${canStart ? html`<div class="actions-row"><a class="btn" href="/forum/${forum.id}/new-thread">Post new thread</a></div>` : ''}
 <section class="block" aria-labelledby="forum-title">
   <div class="blockhead">
@@ -120,35 +180,56 @@ ${canStart ? html`<div class="actions-row"><a class="btn" href="/forum/${forum.i
   ${forum.description && !forum.description.startsWith('Recovered from') ? html`<p class="notice">${forum.description}</p>` : ''}
   ${forum.is_archive ? html`<p class="notice">Recovered from the original Hexus.net forums. Read-only.</p>` : ''}
   <table class="threads">
-    <thead><tr><th scope="col" class="icon-col"><span class="visually-hidden">Status</span></th><th scope="col">Thread / Thread starter</th><th scope="col" class="hide-narrow last-col">Last post</th><th scope="col" class="num">Replies</th></tr></thead>
+    ${THREAD_HEAD}
     <tbody>
     ${
       threads.items.length === 0
         ? html`<tr><td colspan="4" class="empty">No threads yet.</td></tr>`
-        : threads.items.map(
-            (t, i) => html`<tr class="${i % 2 === 0 ? 'alt1' : 'alt2'}">
-      <td class="icon-col">${threadIcon(threadState(t, nowUnix))}</td>
-      <td>
-        ${t.is_sticky ? html`<span class="badge badge-sticky">Sticky</span>` : ''}
-        ${t.is_locked ? html`<span class="badge badge-archived">Locked</span>` : ''}
-        <a class="thread-title" href="/thread/${t.id}">${t.title}</a>
-        <div class="thread-meta">${t.author}, ${time(t.created_at)}</div>
-      </td>
-      <td class="thread-meta hide-narrow last-col">${time(t.last_post_at)}</td>
-      <td class="num">${t.reply_count.toLocaleString('en-GB')}</td>
-    </tr>`,
-          )
+        : threads.items.map((t, i) => threadRow(t, i, isUnread(t.last_post_at, since, reads.get(t.id))))
     }
     </tbody>
   </table>
 </section>
 ${pagination(`/forum/${forum.id}`, threads.page, threads.pages, 'Thread pages')}
-<section class="block legend-block" aria-labelledby="thread-legend">
-  <h2 class="thead" id="thread-legend">Icon legend</h2>
-  <ul class="legend">
-    ${(['active', 'quiet', 'hot', 'sticky', 'locked'] as const).map((s) => html`<li>${threadIcon(s)} ${THREAD_LABELS[s]}</li>`)}
-  </ul>
-</section>`,
+${threadLegend}`,
+  };
+};
+
+// New posts
+
+export const newPostsPage = (ctx: Context, threads: Page<ThreadWithForum>, since: number): PageSpec => ({
+  title: 'New posts',
+  nav: 'new',
+  crumbs: [{ label: 'New posts' }],
+  body: html`
+<section class="block" aria-labelledby="new-title">
+  <div class="blockhead">
+    <h1 id="new-title" class="blockhead-title">New posts</h1>
+    <span class="sub">${plural(threads.total, 'thread')} since ${time(since)}</span>
+  </div>
+  <p class="notice">${
+    ctx.user
+      ? html`Threads with posts since your last visit that you have not read yet.`
+      : html`Threads with posts in the last day. <a href="/login?next=/new">Log in</a> to see what is new since your last visit.`
+  }</p>
+  <table class="threads">
+    ${THREAD_HEAD}
+    <tbody>
+    ${
+      threads.items.length === 0
+        ? html`<tr><td colspan="4" class="empty">Nothing new. You are all caught up.</td></tr>`
+        : threads.items.map((t, i) => threadRow(t, i, true, { id: t.forum_id, name: t.forum_name }))
+    }
+    </tbody>
+  </table>
+  ${
+    ctx.user
+      ? html`<div class="mod-tools"><form class="inline-form" method="post" action="/new/mark-read">${csrfField(ctx)}
+    <button class="btn-small" type="submit">Mark all posts read</button></form></div>`
+      : ''
+  }
+</section>
+${pagination('/new', threads.page, threads.pages, 'New post pages')}`,
 });
 
 // Thread view

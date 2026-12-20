@@ -12,27 +12,44 @@ import {
   listForumSummaries,
   listForums,
   listMembers,
+  listNewThreads,
+  listOnlineMembers,
   listPosts,
   listThreads,
+  markAllRead,
+  markThreadRead,
   POSTS_PER_PAGE,
   postPosition,
+  readTimes,
   searchPosts,
   siteTotals,
+  VISIT_GAP_SECONDS,
 } from '../repo.ts';
 import { avatarSvg } from '../views/avatar.ts';
 import { CSS } from '../views/css.ts';
+import { newSince } from '../views/icons.ts';
 import {
   aboutPage,
   forumPage,
   indexPage,
   memberPage,
   membersPage,
+  newPostsPage,
   searchPage,
   threadPage,
 } from '../views/pages.ts';
-import { context, currentUser, type Deps, parseId, render, renderError } from '../web.ts';
+import {
+  context,
+  currentUser,
+  type Deps,
+  parseId,
+  render,
+  renderError,
+  requireUser,
+  setFlash,
+} from '../web.ts';
 
-export const publicRoutes = ({ db }: Deps): Router => {
+export const publicRoutes = ({ db, presence }: Deps): Router => {
   const router = Router();
   const index = cachedBy(
     () => indexVersion(db),
@@ -49,7 +66,25 @@ export const publicRoutes = ({ db }: Deps): Router => {
 
   router.get('/', (_req, res) => {
     const { forums, totals } = index();
-    render(res, indexPage(forums, totals, context(res)));
+    const t = Math.floor(Date.now() / 1000);
+    const online = { members: listOnlineMembers(db, t), guests: presence.guests(t, VISIT_GAP_SECONDS) };
+    render(res, indexPage(forums, totals, context(res), online, t));
+  });
+
+  router.get('/new', (req, res) => {
+    const user = currentUser(res);
+    const since = newSince(user, Math.floor(Date.now() / 1000));
+    render(
+      res,
+      newPostsPage(context(res), listNewThreads(db, user?.id ?? 0, since, parsePage(req.query.page)), since),
+    );
+  });
+
+  router.post('/new/mark-read', requireUser, (req, res) => {
+    const user = currentUser(res);
+    if (user) markAllRead(db, user.id);
+    setFlash(req, res, 'marked-read');
+    res.redirect(303, '/new');
   });
 
   router.get('/avatar/:name', (req, res) => {
@@ -61,8 +96,16 @@ export const publicRoutes = ({ db }: Deps): Router => {
     const id = parseId(req.params.id);
     const forum = id === null ? undefined : findForum(db, id);
     if (!forum) return renderError(res, 404, 'That board does not exist.');
+    const user = currentUser(res);
     const threads = listThreads(db, forum.id, parsePage(req.query.page));
-    render(res, forumPage(forum, threads, canStartThread(currentUser(res), forum)));
+    const reads = user
+      ? readTimes(
+          db,
+          user.id,
+          threads.items.map((t) => t.id),
+        )
+      : new Map<number, number>();
+    render(res, forumPage(context(res), forum, threads, canStartThread(user, forum), reads));
   });
 
   router.get('/thread/:id', (req, res) => {
@@ -74,6 +117,7 @@ export const publicRoutes = ({ db }: Deps): Router => {
     }
     const posts = listPosts(db, thread.id, parsePage(req.query.page));
     const first = listPosts(db, thread.id, 1).items[0]?.id ?? null;
+    if (user) markThreadRead(db, user.id, thread.id);
     render(res, threadPage(context(res), thread, posts, first, canReply(user, thread), listForums(db)));
   });
 

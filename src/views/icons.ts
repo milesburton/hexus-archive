@@ -5,41 +5,41 @@ export type ThreadState = 'active' | 'quiet' | 'hot' | 'locked' | 'sticky';
 
 const DAY = 86_400;
 
-export const isRecent = (unix: number | null, now: number): boolean => unix !== null && now - unix < DAY;
+/** Members: posts after their last visit are new. Guests: posts from the last day. */
+export const newSince = (user: { readonly last_visit_at: number | null } | null, now: number): number =>
+  user ? (user.last_visit_at ?? now) : now - DAY;
 
-export const boardState = (isArchive: boolean, lastPostAt: number | null, now: number): BoardState =>
-  isRecent(lastPostAt, now) ? 'active' : isArchive ? 'archive' : 'quiet';
+export const isUnread = (lastPostAt: number | null, since: number, readAt?: number): boolean =>
+  lastPostAt !== null && lastPostAt > since && (readAt === undefined || readAt < lastPostAt);
+
+export const boardState = (isArchive: boolean, hasNew: boolean): BoardState =>
+  hasNew ? 'active' : isArchive ? 'archive' : 'quiet';
 
 export const HOT_REPLIES = 20;
 
 export const threadState = (
-  t: {
-    readonly is_locked: number;
-    readonly is_sticky: number;
-    readonly reply_count: number;
-    readonly last_post_at: number;
-  },
-  now: number,
+  t: { readonly is_locked: number; readonly is_sticky: number; readonly reply_count: number },
+  unread: boolean,
 ): ThreadState =>
   t.is_locked
     ? 'locked'
     : t.is_sticky
       ? 'sticky'
-      : t.reply_count >= HOT_REPLIES
-        ? 'hot'
-        : isRecent(t.last_post_at, now)
-          ? 'active'
+      : unread
+        ? 'active'
+        : t.reply_count >= HOT_REPLIES
+          ? 'hot'
           : 'quiet';
 
 export const BOARD_LABELS: Readonly<Record<BoardState, string>> = {
-  active: 'Posts in the last day',
-  quiet: 'No posts in the last day',
-  archive: 'Recovered archive board',
+  active: 'Contains new posts',
+  quiet: 'No new posts',
+  archive: 'Recovered archive board, no new posts',
 };
 
 export const THREAD_LABELS: Readonly<Record<ThreadState, string>> = {
-  active: 'Replies in the last day',
-  quiet: 'No replies in the last day',
+  active: 'New posts',
+  quiet: 'No new posts',
   hot: `Hot thread (${HOT_REPLIES} or more replies)`,
   locked: 'Locked thread',
   sticky: 'Pinned thread',

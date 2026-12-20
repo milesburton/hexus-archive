@@ -6,7 +6,7 @@ import { htmlToString } from '../src/html.ts';
 import { addReply, createThread, findUserByName, listForumSummaries, siteTotals } from '../src/repo.ts';
 import { avatarCells, avatarHue, avatarSvg } from '../src/views/avatar.ts';
 import { clock, rankBadge, rankFor } from '../src/views/components.ts';
-import { boardState, HOT_REPLIES, threadState } from '../src/views/icons.ts';
+import { boardState, HOT_REPLIES, isUnread, newSince, threadState } from '../src/views/icons.ts';
 import { addUser, makeApp } from './helpers.ts';
 
 describe('generated avatars', () => {
@@ -54,20 +54,30 @@ describe('ranks', () => {
 
 describe('status icons', () => {
   const now = 1_800_000_000;
-  const thread = { is_locked: 0, is_sticky: 0, reply_count: 1, last_post_at: now - 60 };
+  const thread = { is_locked: 0, is_sticky: 0, reply_count: 1 };
 
-  it('light a board with posts in the last day', () => {
-    expect(boardState(false, now - 3600, now)).toBe('active');
-    expect(boardState(false, now - 2 * 86_400, now)).toBe('quiet');
-    expect(boardState(true, null, now)).toBe('archive');
+  it('count posts after the last visit as new for members, and the last day for guests', () => {
+    expect(newSince({ last_visit_at: now - 500 }, now)).toBe(now - 500);
+    expect(newSince(null, now)).toBe(now - 86_400);
+    expect(isUnread(now - 100, now - 500)).toBe(true);
+    expect(isUnread(now - 100, now - 500, now - 50)).toBe(false);
+    expect(isUnread(now - 100, now - 500, now - 200)).toBe(true);
+    expect(isUnread(now - 900, now - 500)).toBe(false);
+    expect(isUnread(null, now - 500)).toBe(false);
   });
 
-  it('put locked before pinned before hot before recent', () => {
-    expect(threadState({ ...thread, is_locked: 1, is_sticky: 1 }, now)).toBe('locked');
-    expect(threadState({ ...thread, is_sticky: 1, reply_count: HOT_REPLIES }, now)).toBe('sticky');
-    expect(threadState({ ...thread, reply_count: HOT_REPLIES }, now)).toBe('hot');
-    expect(threadState(thread, now)).toBe('active');
-    expect(threadState({ ...thread, last_post_at: now - 2 * 86_400 }, now)).toBe('quiet');
+  it('light a board with new posts', () => {
+    expect(boardState(false, true)).toBe('active');
+    expect(boardState(false, false)).toBe('quiet');
+    expect(boardState(true, false)).toBe('archive');
+  });
+
+  it('put locked before pinned before unread before hot', () => {
+    expect(threadState({ ...thread, is_locked: 1, is_sticky: 1 }, true)).toBe('locked');
+    expect(threadState({ ...thread, is_sticky: 1 }, true)).toBe('sticky');
+    expect(threadState({ ...thread, reply_count: HOT_REPLIES }, true)).toBe('active');
+    expect(threadState({ ...thread, reply_count: HOT_REPLIES }, false)).toBe('hot');
+    expect(threadState(thread, false)).toBe('quiet');
   });
 });
 
