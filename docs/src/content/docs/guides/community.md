@@ -94,6 +94,7 @@ about 3 s, because every match is ranked.
 | `private_messages` | migration 10 | Messages, with a deleted flag for each side |
 | `thread_subscriptions` | migration 11 | Who follows which thread, and since when |
 | `user_blocks` | migration 12 | Who has blocked whom from sending them private messages |
+| `articles` | migration 13 | hexus.net headlines, summaries and links for `/news` |
 
 Migration 11 also adds `idx_posts_live_author`. With the archive's `idx_posts_author`, it lets
 search find an author's posts without scanning the whole table.

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { articleForThread, articleYears, listArticles, SECTION_LABELS, TYPE_LABELS } from '../articles.ts';
 import { cachedBy } from '../cache.ts';
 import { claimedMemberOf } from '../members.ts';
 import { parsePage } from '../paging.ts';
@@ -31,6 +32,7 @@ import {
 import { avatarSvg } from '../views/avatar.ts';
 import { CSS } from '../views/css.ts';
 import { newSince } from '../views/icons.ts';
+import { newsPage } from '../views/news-pages.ts';
 import {
   aboutPage,
   forumPage,
@@ -122,9 +124,19 @@ export const publicRoutes = ({ db, presence }: Deps): Router => {
     const first = listPosts(db, thread.id, 1).items[0]?.id ?? null;
     if (user) markThreadRead(db, user.id, thread.id);
     const subscribed = user ? isSubscribed(db, user.id, thread.id) : null;
+    const article = articleForThread(db, thread.legacy_id);
     render(
       res,
-      threadPage(context(res), thread, posts, first, canReply(user, thread), listForums(db), subscribed),
+      threadPage(
+        context(res),
+        thread,
+        posts,
+        first,
+        canReply(user, thread),
+        listForums(db),
+        subscribed,
+        article,
+      ),
     );
   });
 
@@ -161,6 +173,22 @@ export const publicRoutes = ({ db, presence }: Deps): Router => {
       titlesOnly: req.query.titles === '1',
     };
     render(res, searchPage(input, search(db, input, parsePage(req.query.page)), listForums(db)));
+  });
+
+  router.get('/news', (req, res) => {
+    const text = (name: string, max: number): string =>
+      (typeof req.query[name] === 'string' ? String(req.query[name]) : '').trim().slice(0, max);
+    const known = (value: string, labels: Readonly<Record<string, string>>): string | null =>
+      Object.hasOwn(labels, value) ? value : null;
+    const years = articleYears(db);
+    const year = Number.parseInt(text('year', 4), 10);
+    const filter = {
+      section: known(text('section', 20), SECTION_LABELS),
+      type: known(text('type', 20), TYPE_LABELS),
+      year: years.includes(year) ? year : null,
+      q: text('q', 100),
+    };
+    render(res, newsPage(listArticles(db, filter, parsePage(req.query.page)), filter, years));
   });
 
   router.get('/about', (_req, res) => {

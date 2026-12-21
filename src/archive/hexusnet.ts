@@ -1,4 +1,5 @@
 import * as cheerio from 'cheerio';
+import type { NewArticle } from '../articles.ts';
 
 /**
  * hexus.net, the news and reviews site, stopped publishing on 1 November 2021 but is still served.
@@ -141,4 +142,22 @@ export const nextCursorUrl = (section: string, shown: readonly ArticleRef[]): st
   const last = shown.findLast((a) => a.date !== '');
   const at = last ? ukDateToUnix(last.date) : null;
   return at === null ? null : `${HEXUSNET}/${section}/?end=${at + 1}`;
+};
+
+/** The row the site shows for a listed article, or null when its date cannot be read. */
+export const toNewArticle = (ref: ArticleRef): NewArticle | null => {
+  const publishedAt = ukDateToUnix(ref.date);
+  return publishedAt === null
+    ? null
+    : {
+        id: ref.id,
+        url: ref.url,
+        section: ref.section,
+        type: ref.type,
+        category: ref.category,
+        title: ref.title,
+        summary: ref.snippet,
+        publishedAt,
+        forumThread: ref.forumThread,
+      };
 };

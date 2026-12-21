@@ -100,8 +100,17 @@ whole allowance for the forum). `npm run archive:hexusnet`:
 One request at a time, at least 2 seconds apart (`ARCHIVE_HEXUSNET_INTERVAL_MS`). 200 and 404 are
 final; anything else is tried again on the next run. Listing progress is kept in `listing.json`.
 
-The pages are kept untouched as a backup. How they are shown on this site has not been decided:
-the articles are Hexus's own work, not members' posts.
+### How the articles are shown
+
+The articles are Hexus's own work, not members' posts, so the site shows only the headline, date,
+section and the one-line summary from the listing. Each entry on `/news` links to the article on
+hexus.net, to the Wayback Machine's copy (`https://web.archive.org/web/2021/<url>`), and to this
+site's copy of the forum thread where readers discussed it, when the forum import has that thread
+(matched on `threads.legacy_id`). A recovered comment thread links back to its article in turn.
+
+`npm run archive:import` copies `articles.jsonl` into the `articles` table on every run, writing only
+new or changed rows. The saved pages in `raw/` are kept on the server as a backup and are never
+served.
 
 ## Running it on the server
 

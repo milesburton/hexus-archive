@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom';
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { importPage } from '../src/archive/importer.ts';
+import { upsertArticles } from '../src/articles.ts';
 import type { Db } from '../src/db.ts';
 import { refreshArchiveMembers, requestClaim } from '../src/members.ts';
 import {
@@ -66,6 +67,19 @@ beforeAll(async () => {
   sendMessage(db, { senderId: alice.id, recipientId: admin.id, subject: 'Hello', body: 'Hi\n> quoted' });
   sendMessage(db, { senderId: admin.id, recipientId: alice.id, subject: 'Re: Hello', body: 'Hi back' });
   blockUser(db, admin.id, await addUser(db, 'dave'));
+  upsertArticles(db, [
+    {
+      id: 1,
+      url: 'https://hexus.net/tech/news/graphics/1-intel-card/',
+      section: 'tech',
+      type: 'news',
+      category: 'graphics',
+      title: 'Intel card',
+      summary: 'A new card',
+      publishedAt: 1_600_000_000,
+      forumThread: 77,
+    },
+  ]);
   staff = await loginAs(app, 'admin');
 });
 
@@ -95,6 +109,9 @@ describe('accessibility (axe, WCAG 2.2 AA)', () => {
     '/search?q=thread&author=alice&forum=1&titles=1',
     '/search?author=OldTimer',
     '/new',
+    '/news',
+    '/news?section=tech&type=news&year=2020&q=intel',
+    '/news?q=nothing-matches',
     '/about',
     '/register',
     '/login',

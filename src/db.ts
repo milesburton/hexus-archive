@@ -262,6 +262,23 @@ const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (user_id, blocked_id)
   ) WITHOUT ROWID;
   `,
+  // hexus.net news and reviews: headline, summary and links only; the article text stays on hexus.net.
+  `
+  CREATE TABLE articles (
+    id           INTEGER PRIMARY KEY,
+    url          TEXT    NOT NULL,
+    section      TEXT    NOT NULL,
+    type         TEXT    NOT NULL,
+    category     TEXT    NOT NULL,
+    title        TEXT    NOT NULL,
+    summary      TEXT    NOT NULL,
+    published_at INTEGER NOT NULL,
+    forum_thread INTEGER
+  );
+  CREATE INDEX idx_articles_time ON articles(published_at DESC, id DESC);
+  CREATE INDEX idx_articles_section ON articles(section, published_at DESC, id DESC);
+  CREATE INDEX idx_articles_thread ON articles(forum_thread) WHERE forum_thread IS NOT NULL;
+  `,
 ];
 
 export const migrate = (db: Db): number => {

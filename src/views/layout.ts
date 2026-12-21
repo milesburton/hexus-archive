@@ -8,7 +8,7 @@ import { LOGO_MARK } from './icons.ts';
 export const SITE_NAME = 'Hexus Archive @ MilesBurton.com';
 
 export type Nav =
-  'forums' | 'new' | 'search' | 'members' | 'register' | 'login' | 'moderation' | 'admin' | '';
+  'forums' | 'news' | 'new' | 'search' | 'members' | 'register' | 'login' | 'moderation' | 'admin' | '';
 
 export type Crumb = { readonly label: string; readonly href?: string };
 
@@ -94,6 +94,7 @@ export const layout = (ctx: Context, spec: PageSpec, nowUnix = Math.floor(Date.n
 <nav id="navbar" aria-label="Main">
   <ul>
     ${tab(nav, 'forums', '/', 'Forums')}
+    ${tab(nav, 'news', '/news', 'News and reviews')}
     ${tab(nav, 'new', '/new', 'New posts')}
     ${tab(nav, 'search', '/search', 'Search')}
     ${tab(nav, 'members', '/members', 'Members')}
@@ -113,7 +114,7 @@ ${flashBox(ctx.flash)}
 ${spec.body}
 </main>
 <footer id="footer">
-  <div class="footer-links"><a href="/">Forums</a> · <a href="/new">New posts</a> · <a href="/members">Members</a> · <a href="/search">Search</a> · <a href="/about">About and removal requests</a> · <a href="#main">Top</a></div>
+  <div class="footer-links"><a href="/">Forums</a> · <a href="/news">News and reviews</a> · <a href="/new">New posts</a> · <a href="/members">Members</a> · <a href="/search">Search</a> · <a href="/about">About and removal requests</a> · <a href="#main">Top</a></div>
   <div class="footer-small">All times are UK time. The time now is ${clock(nowUnix)}.<br>
     ${SITE_NAME} · A home for former Hexus.net forum members · Not affiliated with Hexus or its former owners</div>
 </footer>

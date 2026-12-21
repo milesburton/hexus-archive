@@ -350,8 +350,13 @@ export const threadPage = (
   replyAllowed: boolean,
   forums: readonly Forum[],
   subscribed: boolean | null = null,
+  /** The hexus.net article this thread discussed, when it was one of the news comment threads. */
+  article: { readonly url: string; readonly title: string } | undefined = undefined,
 ): PageSpec => {
   const startIndex = (posts.page - 1) * POSTS_PER_PAGE;
+  const discusses = article
+    ? html`<p class="notice">Readers' comments on the hexus.net article <a href="${article.url}">${article.title}</a>.</p>`
+    : html``;
   const notice = thread.is_archived
     ? html`<p class="notice">This thread was recovered from the original Hexus.net forums and is read-only.</p>`
     : thread.is_locked
@@ -369,6 +374,7 @@ export const threadPage = (
     <h1 id="thread-title" class="blockhead-title">${thread.title}</h1>
     <span class="sub">${thread.forum_name} · ${plural(posts.total, 'post')}</span>
   </div>
+  ${discusses}
   ${subscribed === null ? '' : subscribeBar(ctx, thread.id, subscribed)}
   ${posts.items.map((p, i) => postbit(ctx, thread, p, startIndex + i + 1, i, firstPostId))}
   ${modTools(ctx, thread, forums)}
@@ -849,6 +855,9 @@ export const aboutPage = (): PageSpec => ({
       read-only and shown under their original usernames, except where Hexus's own copy shows an author as
       "deleted": that choice is kept.</p>
     <p>Pages were collected slowly, one request at a time, with a user agent that links to this page.</p>
+    <p><a href="/news">News and reviews</a> lists the headlines and summaries of hexus.net's articles, which
+      stopped in 2021. The articles themselves are not copied here: each entry links to hexus.net, to the Wayback
+      Machine's copy, and to the forum thread where readers discussed it.</p>
     <h2>Removal requests</h2>
     <p>If one of the recovered posts is yours and you would like it removed, register and report the post, or post in
       <a href="/forum/5">Site Feedback</a>. A moderator will remove it.</p>

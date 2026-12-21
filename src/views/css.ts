@@ -158,6 +158,13 @@ export const CSS = `
   .inline-list { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0; margin: 0; }
   .link-list { list-style: none; padding: 6px 10px; margin: 0; }
   .link-list li { padding: 4px 0; border-bottom: 1px solid #c9d4e1; }
+  .news-list { list-style: none; margin: 0; padding: 0; }
+  .news-item { padding: 8px 12px; border-bottom: 1px solid #c9d4e1; background: #fff; }
+  .news-item.alt1 { background: #f5f7fa; }
+  .news-title { font-size: 0.9375rem; margin: 0 0 2px; }
+  .news-meta { font-size: 0.75rem; color: #4a5866; margin: 0 0 4px; }
+  .news-summary { font-size: 0.8125rem; margin: 0 0 4px; }
+  .news-links { font-size: 0.75rem; }
   .claim { padding: 8px 10px; }
   .claim summary { cursor: pointer; font-weight: bold; color: #1b4f8a; }
   .claim p { font-size: 0.8125rem; color: #1b2b3c; margin: 8px 0; }

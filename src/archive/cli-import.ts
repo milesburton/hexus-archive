@@ -1,9 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { upsertArticles } from '../articles.ts';
 import { loadConfig } from '../config.ts';
 import { openDb } from '../db.ts';
 import { refreshArchiveMembers } from '../members.ts';
+import { type ArticleRef, toNewArticle } from './hexusnet.ts';
 import { backfillFingerprints, importPage, snapshotTime } from './importer.ts';
 import { decodePage } from './parse.ts';
 import { parseSavedPage, savedPages } from './sources.ts';
@@ -53,6 +55,13 @@ console.log(
   `Imported ${pages} thread pages, ${posts} new posts ${JSON.stringify(Object.fromEntries(bySource))}, ` +
     `${failed} failed. Skipped: ${JSON.stringify(Object.fromEntries(skipped))}`,
 );
+
+// hexus.net headlines from the article copier, for /news.
+const articles = readJsonl<ArticleRef>(path.join(root, 'hexusnet', 'articles.jsonl')).flatMap((ref) => {
+  const row = toNewArticle(ref);
+  return row ? [row] : [];
+});
+console.log(`Articles: ${upsertArticles(db, articles)} added or changed of ${articles.length}`);
 
 // Member profiles follow the posts; cheap enough to rebuild on every run.
 console.log(`Archived members: ${refreshArchiveMembers(db)}`);
