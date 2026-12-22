@@ -45,8 +45,11 @@ The steps run on the server, where the forum's raw pages are.
    skips pictures already added, so a later review can add more.
 
 The site composes the background itself from the stored thumbnails when `/mosaic.jpg` is first
-asked for, and again whenever a picture is added, hidden or shown. The order is shuffled with a fixed
-seed, so the pattern stays the same between rebuilds. The grid is about 16:9; spare cells repeat
+asked for, and again whenever a picture is added, hidden or shown. It shows at most 800 pictures at
+80 pixels each (`MAX_BACKGROUND_TILES`), because with every picture at once each one is too small to
+make out. Which 800 is drawn by a shuffle seeded with the day number (UTC), so the background is
+steady through a day and changes at midnight; an hourly check builds the new one before a visitor
+asks for it. Every picture appears on some days. The grid is about 16:9; spare cells repeat
 pictures from the start. The result is desaturated, darkened and tinted towards the site's steel
 blue so the panels on top keep their contrast.
 

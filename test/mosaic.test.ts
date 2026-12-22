@@ -160,6 +160,22 @@ describe('mosaic tiles', () => {
     const { channels } = await sharp(first?.body).stats();
     expect(Math.max(...channels.map((c) => c.mean))).toBeLessThan(160);
   });
+
+  it('show at most maxTiles, with a new selection each day', async () => {
+    let clock = Date.UTC(2026, 11, 22, 12);
+    const background = createBackground(db, { now: () => clock, maxTiles: 4 });
+    await addSquares(db, 9);
+    const today = await background();
+    const meta = await sharp(today?.body).metadata();
+    const { cols, rows } = gridFor(4);
+    expect([meta.width, meta.height]).toEqual([cols * BACKGROUND_TILE_PX, rows * BACKGROUND_TILE_PX]);
+    clock += 3_600_000;
+    expect(await background()).toBe(today);
+    clock += 86_400_000;
+    const tomorrow = await background();
+    expect(tomorrow?.etag).not.toBe(today?.etag);
+    expect(tomorrow?.body.equals(today?.body ?? Buffer.alloc(0))).toBe(false);
+  });
 });
 
 describe('the pictures pages', () => {

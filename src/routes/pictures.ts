@@ -14,6 +14,8 @@ export const pictureRoutes = ({ db }: Deps): Router => {
   // Build now rather than on the first visitor's request: it takes several seconds with hundreds of tiles.
   const warm = (): void => void background().catch((err: unknown) => console.error(err));
   warm();
+  // The selection changes daily; checking hourly builds the new one before a visitor asks.
+  setInterval(warm, 3_600_000).unref();
 
   router.get('/mosaic.jpg', async (req, res) => {
     const image = await background();
