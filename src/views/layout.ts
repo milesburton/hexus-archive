@@ -81,6 +81,7 @@ export const layout = (ctx: Context, spec: PageSpec, nowUnix = Math.floor(Date.n
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${spec.title} — ${SITE_NAME}</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/site.css">
 </head>
 <body>

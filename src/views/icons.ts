@@ -75,11 +75,15 @@ export const boardIcon = (state: BoardState): Html => statusIcon(state, BOARD_LA
 export const threadIcon = (state: ThreadState): Html => statusIcon(state, THREAD_LABELS[state]);
 
 /** Our own mark: an old CRT monitor with a speech bubble on the screen. */
-export const LOGO_MARK =
-  raw(`<svg class="logo-mark" viewBox="0 0 48 44" width="48" height="44" aria-hidden="true" focusable="false">
-<rect x="2" y="2" width="44" height="32" rx="4" fill="#d9dfe6" stroke="#8a9bb0" stroke-width="2"/>
+const LOGO_SHAPES = `<rect x="2" y="2" width="44" height="32" rx="4" fill="#d9dfe6" stroke="#8a9bb0" stroke-width="2"/>
 <rect x="7" y="6" width="34" height="24" rx="2" fill="#0f2238"/>
 <path d="M13 11h22v10H22l-5 4v-4h-4z" fill="#ffb347"/>
 <path d="M17 15h14M17 18h9" stroke="#0f2238" stroke-width="1.5"/>
-<path d="M18 34h12l3 8H15z" fill="#b7c4d3" stroke="#8a9bb0" stroke-width="2" stroke-linejoin="round"/>
-</svg>`);
+<path d="M18 34h12l3 8H15z" fill="#b7c4d3" stroke="#8a9bb0" stroke-width="2" stroke-linejoin="round"/>`;
+
+export const LOGO_MARK = raw(
+  `<svg class="logo-mark" viewBox="0 0 48 44" width="48" height="44" aria-hidden="true" focusable="false">${LOGO_SHAPES}</svg>`,
+);
+
+/** The logo mark on its own, as the browser tab icon. */
+export const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 44">${LOGO_SHAPES}</svg>`;

@@ -31,7 +31,7 @@ import {
 } from '../repo.ts';
 import { avatarSvg } from '../views/avatar.ts';
 import { CSS } from '../views/css.ts';
-import { newSince } from '../views/icons.ts';
+import { FAVICON_SVG, newSince } from '../views/icons.ts';
 import { newsPage } from '../views/news-pages.ts';
 import {
   aboutPage,
@@ -67,6 +67,14 @@ export const publicRoutes = ({ db, presence }: Deps): Router => {
 
   router.get('/assets/site.css', (_req, res) => {
     res.type('css').set('Cache-Control', 'public, max-age=3600').send(CSS);
+  });
+
+  router.get('/favicon.svg', (_req, res) => {
+    res.type('image/svg+xml').set('Cache-Control', 'public, max-age=86400').send(FAVICON_SVG);
+  });
+
+  router.get('/favicon.ico', (_req, res) => {
+    res.redirect(301, '/favicon.svg');
   });
 
   router.get('/', (_req, res) => {

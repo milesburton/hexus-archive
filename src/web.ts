@@ -158,7 +158,7 @@ export const sessionAndCsrf =
     next();
   };
 
-const NOT_A_VISIT = /^\/(assets\/|avatar\/|pictures\/tile\/|mosaic\.jpg$|healthz$)/;
+const NOT_A_VISIT = /^\/(assets\/|avatar\/|pictures\/tile\/|mosaic\.jpg$|favicon\.(svg|ico)$|healthz$)/;
 
 /** Keeps members' last-visit times and counts guests for "who's online". */
 export const trackVisits =
@@ -172,7 +172,8 @@ export const trackVisits =
     next();
   };
 
-const GATE_EXEMPT = /^\/(account(\/|$)|logout$|assets\/|avatar\/|pictures\/tile\/|mosaic\.jpg$|healthz$)/;
+const GATE_EXEMPT =
+  /^\/(account(\/|$)|logout$|assets\/|avatar\/|pictures\/tile\/|mosaic\.jpg$|favicon\.(svg|ico)$|healthz$)/;
 
 /**
  * Holds a signed-in member on their account pages until they have chosen their own password and,

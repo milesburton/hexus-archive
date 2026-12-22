@@ -58,6 +58,10 @@ describe('public pages', () => {
   it('serves the stylesheet and a health check', async () => {
     expect((await request(app).get('/assets/site.css')).type).toBe('text/css');
     expect((await request(app).get('/healthz')).body).toEqual({ ok: true });
+    const icon = await request(app).get('/favicon.svg');
+    expect(icon.status).toBe(200);
+    expect(icon.type).toBe('image/svg+xml');
+    expect((await request(app).get('/favicon.ico')).headers.location).toBe('/favicon.svg');
   });
 
   it('sends security headers', async () => {
