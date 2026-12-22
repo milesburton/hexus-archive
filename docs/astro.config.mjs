@@ -19,6 +19,7 @@ export default defineConfig({
             { label: 'Recovering old posts', slug: 'guides/archive-import' },
             { label: 'Original members', slug: 'guides/original-members' },
             { label: 'Look and community features', slug: 'guides/community' },
+            { label: 'Background mosaic', slug: 'guides/background-mosaic' },
           ],
         },
         {

@@ -279,6 +279,21 @@ const MIGRATIONS: readonly string[] = [
   CREATE INDEX idx_articles_section ON articles(section, published_at DESC, id DESC);
   CREATE INDEX idx_articles_thread ON articles(forum_thread) WHERE forum_thread IS NOT NULL;
   `,
+  // The background mosaic: small square copies of pictures from members' posts, each linked to its post.
+  `
+  CREATE TABLE mosaic_tiles (
+    id             INTEGER PRIMARY KEY,
+    sha            TEXT    NOT NULL UNIQUE,
+    legacy_post_id INTEGER NOT NULL,
+    post_id        INTEGER REFERENCES posts(id) ON DELETE SET NULL,
+    src            TEXT    NOT NULL,
+    thumb          BLOB    NOT NULL,
+    added_at       INTEGER NOT NULL,
+    hidden_at      INTEGER,
+    hidden_by      INTEGER REFERENCES users(id) ON DELETE SET NULL
+  );
+  CREATE INDEX idx_mosaic_post ON mosaic_tiles(post_id);
+  `,
 ];
 
 export const migrate = (db: Db): number => {

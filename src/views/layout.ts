@@ -114,7 +114,7 @@ ${flashBox(ctx.flash)}
 ${spec.body}
 </main>
 <footer id="footer">
-  <div class="footer-links"><a href="/">Forums</a> · <a href="/news">News and reviews</a> · <a href="/new">New posts</a> · <a href="/members">Members</a> · <a href="/search">Search</a> · <a href="/about">About and removal requests</a> · <a href="#main">Top</a></div>
+  <div class="footer-links"><a href="/">Forums</a> · <a href="/news">News and reviews</a> · <a href="/new">New posts</a> · <a href="/members">Members</a> · <a href="/search">Search</a> · <a href="/pictures">Background pictures</a> · <a href="/about">About and removal requests</a> · <a href="#main">Top</a></div>
   <div class="footer-small">All times are UK time. The time now is ${clock(nowUnix)}.<br>
     ${SITE_NAME} · A home for former Hexus.net forum members · Not affiliated with Hexus or its former owners</div>
 </footer>

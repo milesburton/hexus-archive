@@ -5,6 +5,7 @@ import { accountRoutes } from './routes/account.ts';
 import { authRoutes } from './routes/auth.ts';
 import { memberRoutes } from './routes/members.ts';
 import { messageRoutes } from './routes/messages.ts';
+import { pictureRoutes } from './routes/pictures.ts';
 import { postingRoutes } from './routes/posting.ts';
 import { profileRoutes } from './routes/profile.ts';
 import { publicRoutes } from './routes/public.ts';
@@ -45,6 +46,7 @@ export const createApp = ({
   app.use(trackVisits(db, deps.presence));
   app.use(accountGate);
   app.use(publicRoutes(deps));
+  app.use(pictureRoutes(deps));
   app.use(memberRoutes(deps));
   app.use(authRoutes(deps));
   app.use(profileRoutes(deps));

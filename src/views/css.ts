@@ -6,7 +6,7 @@ export const CSS = `
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html { font-size: 100%; }
   body { font-family: Verdana, Tahoma, Arial, sans-serif; font-size: 0.8125rem; line-height: 1.5; color: #1b2b3c;
-    background: #b7c4d3 linear-gradient(to bottom, #0f2238 0, #3a6598 160px, #b7c4d3 420px) no-repeat; min-height: 100vh; }
+    background: #0f2238 url(/mosaic.jpg) center / cover no-repeat fixed; min-height: 100vh; }
   a { color: #1b4f8a; text-decoration: underline; text-underline-offset: 2px; }
   a:hover { color: #b34700; }
   :focus-visible { outline: 3px solid #ffbf47; outline-offset: 2px; box-shadow: 0 0 0 5px #0b0c0c; }
@@ -206,6 +206,10 @@ export const CSS = `
   .inline-form { display: inline; }
   .btn-small { margin: 0; padding: 2px 8px; font-size: 0.75rem; background: linear-gradient(to bottom, #fff, #dfe6ee); color: #1b2b3c; border: 1px solid #5a6b7d; font-weight: normal; cursor: pointer; font-family: Verdana, Tahoma, sans-serif; text-decoration: none; display: inline-block; }
   .btn-small:hover { background: #dfe6ee; color: #000; }
+  .tiles { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .tile { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+  .tile img { display: block; border: 1px solid #5a6b7d; background: #0f2238; }
+  .tile-hidden img { opacity: 0.35; }
   .btn-danger { background: #a32900; color: #fff; border-color: #a32900; }
   .btn-danger:hover { background: #7a1f00; color: #fff; }
   .userinfo .role { justify-self: start; }
