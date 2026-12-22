@@ -11,6 +11,9 @@ const HOUR = 3600;
 export const pictureRoutes = ({ db }: Deps): Router => {
   const router = Router();
   const background = createBackground(db);
+  // Build now rather than on the first visitor's request: it takes several seconds with hundreds of tiles.
+  const warm = (): void => void background().catch((err: unknown) => console.error(err));
+  warm();
 
   router.get('/mosaic.jpg', async (req, res) => {
     const image = await background();
@@ -54,6 +57,7 @@ export const pictureRoutes = ({ db }: Deps): Router => {
       if (id === null || !setTileHidden(db, id, action === 'hide', user.id))
         return renderError(res, 404, `That picture is not there to ${action}.`);
       logAction(db, { actorId: user.id, action: `${action}-picture`, targetType: 'picture', targetId: id });
+      warm();
       setFlash(req, res, 'saved');
       res.redirect(303, `/pictures#tile-${id}`);
     });
