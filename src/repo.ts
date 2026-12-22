@@ -531,42 +531,35 @@ export const purgeExpiredSessions = (db: Db): number =>
 
 // Forums
 
-type BoardCounts = {
-  forum_id: number;
-  thread_count: number;
-  post_count: number;
-  last_post_at: number | null;
-};
-
+/** Each board's thread and post counts come from forum_stats, which triggers keep up to date (migration 15). */
 export const listForumSummaries = (db: Db): readonly ForumSummary[] => {
-  // reply_count + 1 is a thread's live post count while it has any; threads with none count 0.
   const counts = new Map(
     (
-      db
-        .prepare(
-          `SELECT t.forum_id, COUNT(*) AS thread_count, MAX(t.last_post_at) AS last_post_at,
-             SUM(CASE WHEN EXISTS (SELECT 1 FROM posts p WHERE p.thread_id = t.id AND p.deleted_at IS NULL)
-                 THEN t.reply_count + 1 ELSE 0 END) AS post_count
-           FROM threads t WHERE t.deleted_at IS NULL GROUP BY t.forum_id`,
-        )
-        .all() as BoardCounts[]
+      db.prepare('SELECT forum_id, threads, posts FROM forum_stats').all() as {
+        forum_id: number;
+        threads: number;
+        posts: number;
+      }[]
     ).map((c) => [c.forum_id, c]),
   );
   const lastThread = db.prepare(
-    'SELECT id, title FROM threads WHERE forum_id = ? AND deleted_at IS NULL ORDER BY last_post_at DESC, id DESC LIMIT 1',
+    `SELECT id, title, last_post_at FROM threads WHERE forum_id = ? AND deleted_at IS NULL
+     ORDER BY last_post_at DESC, id DESC LIMIT 1`,
   );
   const lastAuthor = db.prepare(
     'SELECT author FROM posts WHERE thread_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1',
   );
   return listForums(db).map((f) => {
     const c = counts.get(f.id);
-    const last = c ? (lastThread.get(f.id) as { id: number; title: string } | undefined) : undefined;
+    const last = c?.threads
+      ? (lastThread.get(f.id) as { id: number; title: string; last_post_at: number } | undefined)
+      : undefined;
     const author = last ? (lastAuthor.get(last.id) as { author: string } | undefined) : undefined;
     return {
       ...f,
-      thread_count: c?.thread_count ?? 0,
-      post_count: c?.post_count ?? 0,
-      last_post_at: c?.last_post_at ?? null,
+      thread_count: c?.threads ?? 0,
+      post_count: c?.posts ?? 0,
+      last_post_at: last?.last_post_at ?? null,
       last_thread_id: last?.id ?? null,
       last_thread_title: last?.title ?? null,
       last_post_author: author?.author ?? null,
@@ -957,8 +950,8 @@ export const siteTotals = (db: Db): SiteTotals =>
   db
     .prepare(
       `SELECT (SELECT COUNT(*) FROM users) AS members,
-              (SELECT COUNT(*) FROM threads WHERE deleted_at IS NULL) AS threads,
-              (SELECT COUNT(*) FROM posts WHERE deleted_at IS NULL) AS posts,
+              (SELECT coalesce(SUM(threads), 0) FROM forum_stats) AS threads,
+              (SELECT coalesce(SUM(posts), 0) FROM forum_stats) AS posts,
               (SELECT COUNT(*) FROM archive_members) AS original_members,
               (SELECT id FROM users WHERE banned_at IS NULL ORDER BY joined_at DESC, id DESC LIMIT 1) AS newest_member_id,
               (SELECT username FROM users WHERE banned_at IS NULL ORDER BY joined_at DESC, id DESC LIMIT 1) AS newest_member`,

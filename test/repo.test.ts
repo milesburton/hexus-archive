@@ -55,7 +55,7 @@ beforeEach(async () => {
 describe('schema', () => {
   it('seeds the community boards and is safe to migrate twice', () => {
     expect(listForumSummaries(db).map((f) => f.name)).toContain('General Discussion');
-    expect(migrate(db)).toBe(14);
+    expect(migrate(db)).toBe(15);
     expect(listForumSummaries(db)).toHaveLength(5);
   });
 
@@ -201,5 +201,49 @@ describe('search', () => {
     const id = createThread(db, { forumId: 1, title: 'Gone', body: 'secret words', user: alice });
     softDeleteThread(db, id);
     expect(searchPosts(db, 'secret', 1).total).toBe(0);
+  });
+});
+
+describe('board running totals', () => {
+  // What the front page used to count from scratch on every change.
+  const recount = (db: Db) =>
+    db
+      .prepare(
+        `SELECT f.id AS forum_id,
+           (SELECT COUNT(*) FROM threads t WHERE t.forum_id = f.id AND t.deleted_at IS NULL) AS threads,
+           (SELECT COUNT(*) FROM threads t JOIN posts p ON p.thread_id = t.id AND p.deleted_at IS NULL
+             WHERE t.forum_id = f.id AND t.deleted_at IS NULL) AS posts
+         FROM forums f ORDER BY f.id`,
+      )
+      .all();
+  const stored = (db: Db) =>
+    db.prepare('SELECT forum_id, threads, posts FROM forum_stats ORDER BY forum_id').all();
+
+  it('match a full recount through posting, deleting, moving and new boards', async () => {
+    const db = openDb(':memory:');
+    const user = must(findUserById(db, await addUser(db, 'alice')));
+    const board = createForum(db, { category: 'Community', name: 'Extra', description: '', sortOrder: 9 });
+    const a = createThread(db, { forumId: 1, title: 'A', body: 'first', user });
+    const b = createThread(db, { forumId: 1, title: 'B', body: 'first', user });
+    addReply(db, { threadId: a, body: 'two', user });
+    const reply = addReply(db, { threadId: a, body: 'three', user });
+    addReply(db, { threadId: b, body: 'two', user });
+    expect(stored(db)).toEqual(recount(db));
+
+    softDeletePost(db, must(findPost(db, reply)));
+    expect(stored(db)).toEqual(recount(db));
+    moveThread(db, a, board);
+    expect(stored(db)).toEqual(recount(db));
+    softDeleteThread(db, b);
+    expect(stored(db)).toEqual(recount(db));
+    addReply(db, { threadId: b, body: 'into a deleted thread', user });
+    moveThread(db, b, board);
+    expect(stored(db)).toEqual(recount(db));
+    db.prepare('UPDATE threads SET deleted_at = NULL WHERE id = ?').run(b);
+    expect(stored(db)).toEqual(recount(db));
+
+    const summary = listForumSummaries(db).find((f) => f.id === board);
+    expect([summary?.thread_count, summary?.post_count]).toEqual([2, 5]);
+    expect(siteTotals(db)).toMatchObject({ threads: 2, posts: 5 });
   });
 });

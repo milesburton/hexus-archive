@@ -21,8 +21,9 @@ Migrations live in `src/db.ts` and run on start; `PRAGMA user_version` records w
 | `archive_members` | Original members | Rebuilt from archived posts after each import ([Original members](/guides/original-members/)). `username` is unique ignoring case. `claimed_by` links the live account that proved it was theirs (unique). |
 | `claim_requests` | Claims on original members | `evidence` is the member's own words. Open while `decided_at` is null; one open claim per account. `approved` is 1 or 0 once decided. |
 | `mosaic_tiles` | Background mosaic pictures | A 120 pixel square JPEG `thumb` of a picture from a recovered post, with its original `src`, the Hexus `legacy_post_id` and the local `post_id` it links to (null if that post is not here). `sha` (of the original file) is unique. `hidden_at` and `hidden_by` are set when staff hide it ([Background mosaic](/guides/background-mosaic/)). |
+| `forum_stats` | Running totals per board | Live threads and live posts in live threads, kept by triggers on `forums`, `threads` and `posts` (migration 15) so the front page and site totals never count rows. Posts and threads are only soft-deleted, so the triggers see every change. |
 
 Archived posts have an index on `author` (case ignored) and `created_at`, for member profiles.
 
-Counts (`threads.reply_count`, `users.post_count`) are kept up to date as posts are added and
+Counts (`threads.reply_count`, `users.post_count`, `forum_stats`) are kept up to date as posts are added and
 deleted, so pages do not count rows on every request.

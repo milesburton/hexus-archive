@@ -294,6 +294,47 @@ const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX idx_mosaic_post ON mosaic_tiles(post_id);
   `,
+  // Running totals for the front page: live threads, and live posts in live threads, per board.
+  // Posts and threads are never hard-deleted and boards only when empty, so these triggers see every change.
+  `
+  CREATE INDEX idx_posts_live_thread ON posts(thread_id) WHERE deleted_at IS NULL;
+  CREATE INDEX idx_threads_live_last ON threads(forum_id, last_post_at DESC, id DESC) WHERE deleted_at IS NULL;
+  CREATE TABLE forum_stats (
+    forum_id INTEGER PRIMARY KEY REFERENCES forums(id) ON DELETE CASCADE,
+    threads  INTEGER NOT NULL DEFAULT 0,
+    posts    INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT INTO forum_stats (forum_id, threads, posts)
+    SELECT f.id,
+      (SELECT COUNT(*) FROM threads t WHERE t.forum_id = f.id AND t.deleted_at IS NULL),
+      (SELECT COUNT(*) FROM threads t JOIN posts p ON p.thread_id = t.id AND p.deleted_at IS NULL
+        WHERE t.forum_id = f.id AND t.deleted_at IS NULL)
+    FROM forums f;
+  CREATE TRIGGER fs_forums_ins AFTER INSERT ON forums BEGIN INSERT INTO forum_stats (forum_id) VALUES (new.id); END;
+  CREATE TRIGGER fs_threads_ins AFTER INSERT ON threads WHEN new.deleted_at IS NULL
+    BEGIN UPDATE forum_stats SET threads = threads + 1 WHERE forum_id = new.forum_id; END;
+  CREATE TRIGGER fs_threads_upd AFTER UPDATE OF deleted_at, forum_id ON threads
+    WHEN (old.deleted_at IS NULL) != (new.deleted_at IS NULL) OR old.forum_id != new.forum_id
+    BEGIN
+      UPDATE forum_stats SET threads = threads - 1,
+        posts = posts - (SELECT COUNT(*) FROM posts WHERE thread_id = old.id AND deleted_at IS NULL)
+        WHERE forum_id = old.forum_id AND old.deleted_at IS NULL;
+      UPDATE forum_stats SET threads = threads + 1,
+        posts = posts + (SELECT COUNT(*) FROM posts WHERE thread_id = new.id AND deleted_at IS NULL)
+        WHERE forum_id = new.forum_id AND new.deleted_at IS NULL;
+    END;
+  CREATE TRIGGER fs_posts_ins AFTER INSERT ON posts WHEN new.deleted_at IS NULL
+    BEGIN
+      UPDATE forum_stats SET posts = posts + 1
+        WHERE forum_id = (SELECT forum_id FROM threads WHERE id = new.thread_id AND deleted_at IS NULL);
+    END;
+  CREATE TRIGGER fs_posts_upd AFTER UPDATE OF deleted_at ON posts
+    WHEN (old.deleted_at IS NULL) != (new.deleted_at IS NULL)
+    BEGIN
+      UPDATE forum_stats SET posts = posts + (CASE WHEN new.deleted_at IS NULL THEN 1 ELSE -1 END)
+        WHERE forum_id = (SELECT forum_id FROM threads WHERE id = new.thread_id AND deleted_at IS NULL);
+    END;
+  `,
 ];
 
 export const migrate = (db: Db): number => {
